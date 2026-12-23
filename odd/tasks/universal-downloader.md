@@ -1,0 +1,76 @@
+# Universal downloader
+
+## Objective
+
+Paste a link from any social network (video, image, GIF, gallery) and get the list of download options that actually exist for that link.
+
+## Problem and why
+
+The tool only uses `yt-dlp`, which extracts video/audio. Measured on 2026-12-22 with public links and no cookies, `yt-dlp` fails on image posts from X, Pinterest, TikTok, Imgur and Facebook, all of which `gallery-dl` 1.32.23 resolves. `yt-dlp` in turn resolves YouTube and Instagram videos that `gallery-dl` cannot. Giphy and Tenor expose the real GIF through OpenGraph tags only.
+
+## Scope
+
+- Analyze a link with `yt-dlp` and `gallery-dl`, then OpenGraph metadata as a fallback.
+- Offer concrete options: video per available resolution, audio formats, GIF, original image, JPG/PNG conversion, whole gallery or a single item, thumbnail.
+- GUI, CLI and interactive console all use the same analysis.
+- Optional cookies (off by default): `cookies.txt` file or Firefox profile, only when the user selects it.
+
+Out of scope: DRM content, bypassing logins, whole-profile mirroring.
+
+## Constraints
+
+- Existing CLI flags and `core.py` public API keep working (automations depend on them).
+- UI copy stays in Spanish, as in the existing project. Code and commits in English.
+- No collisions: two downloads with the same title must never overwrite or silently skip each other.
+
+## Architecture
+
+| Module | Responsibility |
+|---|---|
+| `core.py` | `yt-dlp` engine (existing) |
+| `media.py` | Pure domain: `MediaItem`, `DownloadChoice`, `MediaAnalysis`, option building, merge rules |
+| `engines.py` | Adapters: `yt-dlp` probe, `gallery-dl` probe, OpenGraph probe, HTTP download, ffmpeg conversion |
+| `universal.py` | Use cases: `analyze_url`, `download_choice` (staging folder, unique final names) |
+| `downloader.py`, `gui.py` | Entry points |
+
+## Tasks
+
+- [x] T1 Domain, engines and use cases with unit tests (delegated: writer trigger, 2+ non-trivial files)
+- [x] T2 CLI and interactive console (delegated)
+- [x] T3 GUI: analyze and choose from the options list (delegated)
+- [x] T4 Dependencies, build script, README (delegated)
+- [x] T5 Real-link verification by the parent (inline)
+
+## Acceptance criteria
+
+- An image post, a multi-image post, a GIF and a video each list correct options and download a valid file.
+- YouTube behavior and existing flags do not regress.
+- A login-protected link produces a clear explanation instead of a stack trace.
+
+## Checks
+
+- TDD mode: not configured in project or session, so ordinary functional checks apply. Runner: `.venv\Scripts\python.exe -m unittest discover -s tests`
+- Receipt-driven development: off (global), so no native review.
+- Delivery: local repository without remote; no pull request planned (`exception-ok`).
+
+## Progress
+
+- Baseline imported into Git on `main`; work happens on `feat/universal-downloader`.
+- T1: e42d6e4, 208b14d, cbd117b. T2: 2fda4a3. T3: 1a81b62. T4: 2ad8db6, 15df162, 72ed35b.
+- T5 found and fixed in b7db0fe: Imgur MP4 without a declared height was not selectable, TikTok audio was mislabeled as MP3, long playlists reported 200 items. GUI: the options list was cramped and the progress bar stayed full after an analysis.
+
+## Verification evidence (2026-12-22)
+
+- Unit tests: 66 pass.
+- Real downloads validated with ffprobe: YouTube (video, MP3), X photo, TikTok photo post (17 files), Pinterest (photo, video), Imgur, Facebook photo, Instagram video, Tenor GIF, direct GIF. A YouTube playlist was listed, not downloaded.
+- GUI driven with real links: 3 of 3 downloads, no Tk errors, no overwrites.
+- Login-protected links (Instagram photo, Reddit) show a clear explanation.
+
+## Not verified
+
+- Cookies (file or Firefox): the user's session was not used.
+- Playlist download, and mixed photo and video carousels, with real links.
+
+## Next step
+
+- User decision: merge `feat/universal-downloader` into `main`.
