@@ -1,0 +1,22 @@
+# Environments and caches
+.venv/
+__pycache__/
+*.pyc
+
+# Build output
+build/
+dist/
+
+# Downloaded media
+*.mp4
+*.mkv
+*.webm
+*.mp3
+*.m4a
+*.wav
+*.flac
+*.opus
+.ytdl-*/
+
+# Credentials
+cookies*.txt

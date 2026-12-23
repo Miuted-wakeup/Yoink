@@ -1,0 +1,53 @@
+﻿$ErrorActionPreference = "Stop"
+
+$ProjectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$PythonExe = Join-Path $ProjectDir ".venv\Scripts\python.exe"
+
+if (-not (Test-Path -LiteralPath $PythonExe)) {
+    Write-Error "No se encontró el entorno virtual en: $PythonExe"
+}
+
+Push-Location $ProjectDir
+try {
+    $CommonArgs = @(
+        "-m", "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--onefile",
+        "--collect-all", "yt_dlp",
+        "--collect-all", "yt_dlp_ejs",
+        "--collect-data", "certifi",
+        "--collect-submodules", "mutagen",
+        "--exclude-module", "numpy",
+        "--exclude-module", "onnxruntime",
+        "--exclude-module", "ctranslate2",
+        "--exclude-module", "faster_whisper",
+        "--exclude-module", "sympy",
+        "--exclude-module", "av",
+        "--exclude-module", "huggingface_hub",
+        "--exclude-module", "tokenizers",
+        "--exclude-module", "torch",
+        "--exclude-module", "rich",
+        "--exclude-module", "typer",
+        "--exclude-module", "scipy",
+        "--exclude-module", "matplotlib"
+    )
+
+    Write-Host "=== Compilando YTDownloader.exe (GUI) ==="
+    & $PythonExe @CommonArgs --windowed --name YTDownloader gui.py
+    if ($LASTEXITCODE -ne 0) {
+        throw "Falló la compilación de YTDownloader.exe"
+    }
+
+    Write-Host "=== Compilando ytdl.exe (CLI) ==="
+    & $PythonExe @CommonArgs --console --name ytdl downloader.py
+    if ($LASTEXITCODE -ne 0) {
+        throw "Falló la compilación de ytdl.exe"
+    }
+
+    Write-Host "`n=== Compilación completada ==="
+    Get-ChildItem -LiteralPath (Join-Path $ProjectDir "dist") | Select-Object Name, Length, LastWriteTime
+}
+finally {
+    Pop-Location
+}
