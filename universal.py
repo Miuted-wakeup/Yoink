@@ -270,7 +270,8 @@ class _Job:
 
     def item_stem(self, index: int) -> str:
         item = self.analysis.items[index]
-        if len(self.analysis.items) == 1 or self.analysis.engine == "opengraph":
+        # Only gallery files are numbered; other sources offer forms of one content.
+        if len(self.analysis.items) == 1 or self.analysis.engine != "gallery":
             return safe_name(item.title or self.analysis.title, 100).replace(".", "_")
         base = safe_name(self.analysis.title, 90).replace(".", "_")
         return f"{base} - {index + 1:02d}"
@@ -368,7 +369,10 @@ def download_choice(
             gallery = not analysis.is_playlist and len(choice.items) > 1
             if gallery:
                 destination = _new_folder(output_dir, analysis.title)
-            result.filepaths = [str(p) for p in _publish(files, staging, destination)]
+            moved = _publish(files, staging, destination)
+            # Media first, so filepath never points at a subtitle sidecar.
+            moved.sort(key=lambda p: p.suffix.lower() in _SUBTITLES)
+            result.filepaths = [str(p) for p in moved]
             result.filepath = str(destination) if gallery else result.filepaths[0]
         if failures and analysis.is_playlist:
             result.error = (

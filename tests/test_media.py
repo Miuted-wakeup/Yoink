@@ -118,6 +118,7 @@ class MergeTests(unittest.TestCase):
         result = merge_probes(ytdl, ProbeResult("gallery"), ProbeResult("opengraph", [gif]),
                               url="https://www.giphy.test/g")
         self.assertEqual([c.id for c in result.choices], ["gif", "video-best"])
+        self.assertEqual(result.items[result.choice("video-best").items[0]].engine, "ytdl")
         self.assertEqual(result.recommended.id, "gif")
         self.assertEqual(result.site, "giphy.test")
 

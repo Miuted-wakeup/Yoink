@@ -116,6 +116,10 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual((item.engine, item.kind, item.width), ("ytdl", MediaKind.VIDEO, None))
         self.assertEqual(item.fallback, ["https://x.test/v.mp4"])
         self.assertIsNone(engines.gallery_item("text:hello", {}))
+        titled = engines.gallery_item(
+            "https://x.test/a.jpg", {"content": "Four more years. http://t.co/x"}
+        )
+        self.assertEqual(titled.title, "Four more years.")
 
     def test_ytdl_info_collects_heights_and_audio(self):
         result = engines.ytdl_result({

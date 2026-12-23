@@ -147,6 +147,7 @@ class YtdlTests(TempDirTest):
             options=universal.UniversalOptions(video_format="mkv", download_subtitles=True),
         )
         self.assertTrue(result.success)
+        self.assertEqual(Path(result.filepath).name, "Clip.mp4")
         self.assertEqual((opts.video_quality, opts.media_format, opts.download_subtitles),
                          ("1920", "mkv", True))
         self.assertIn("height<=1920", core.build_ydl_opts(opts)["format"])

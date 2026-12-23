@@ -6,6 +6,7 @@ import io
 import itertools
 import logging
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -244,7 +245,7 @@ def gallery_item(url: str, data: dict[str, Any], session: Any = None) -> MediaIt
     except Exception:
         fallback = []
     title = data.get("title") or data.get("content") or data.get("description") or data.get("filename")
-    title = " ".join(str(title or "").split())[:100]
+    title = " ".join(re.sub(r"https?://\S+", "", str(title or "")).split())[:100]
     return MediaItem(
         kind=kind,
         title=title,

@@ -343,9 +343,12 @@ def _representation_choices(items: Sequence[MediaItem]) -> list[DownloadChoice]:
     order = {MediaKind.GIF: 0, MediaKind.VIDEO: 1, MediaKind.AUDIO: 2, MediaKind.IMAGE: 3}
     choices: list[DownloadChoice] = []
     seen: set[str] = set()
+    has_video = any(item.kind is MediaKind.VIDEO for item in items)
     for index in sorted(range(len(items)), key=lambda i: order[items[i].kind]):
         for choice in _single_choices(items[index], index):
-            if choice.id not in seen:
+            # A real video beats one converted from the GIF.
+            converted = items[index].kind is MediaKind.GIF and choice.kind is MediaKind.VIDEO
+            if choice.id not in seen and not (has_video and converted):
                 seen.add(choice.id)
                 choices.append(choice)
     return choices
