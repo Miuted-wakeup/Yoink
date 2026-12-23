@@ -79,4 +79,4 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 
 ## Next step
 
-- User decision: merge `feat/universal-downloader` into `main`.
+- Merged into `main` on the user's request. No pending tasks.
