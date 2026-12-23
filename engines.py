@@ -28,6 +28,7 @@ from core import (
     _YDLLogger,
     detect_ffmpeg,
     detect_js_runtimes,
+    light_first,
 )
 from media import (
     AUDIO_EXTENSIONS,
@@ -196,6 +197,16 @@ def ytdl_result(info: dict[str, Any]) -> ProbeResult:
 
 
 def probe_ytdl(url: str, cookies: CookieSource, allow_playlist: bool) -> ProbeResult:
+    if light_first(url):
+        result = _probe_ytdl(url, CookieSource(), allow_playlist, {})
+        if result.items:
+            return result
+    return _probe_ytdl(url, cookies, allow_playlist, detect_js_runtimes())
+
+
+def _probe_ytdl(
+    url: str, cookies: CookieSource, allow_playlist: bool, runtimes: dict[str, Any]
+) -> ProbeResult:
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -206,10 +217,8 @@ def probe_ytdl(url: str, cookies: CookieSource, allow_playlist: bool) -> ProbeRe
         "socket_timeout": 20,
         "no_color": True,
         "logger": _YDLLogger(None),
+        "js_runtimes": runtimes,
     }
-    runtimes = detect_js_runtimes()
-    if runtimes:
-        opts["js_runtimes"] = runtimes
     try:
         text = cookies.read_text()
         if text is not None:

@@ -13,8 +13,8 @@ android {
         applicationId = "com.descargador"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -54,8 +54,8 @@ chaquopy {
         version = "3.11"
         buildPython(rootDir.parentFile.resolve(".venv/Scripts/python.exe").path)
         pip {
-            install("yt-dlp==2026.10.26")
-            install("yt-dlp-ejs==0.8.0")
+            install("yt-dlp==2026.12.12")
+            install("yt-dlp-ejs==0.9.0")
             install("gallery-dl==1.32.23")
             install("mutagen")
         }

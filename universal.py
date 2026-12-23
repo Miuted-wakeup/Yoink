@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import os
 import re
 import shutil
@@ -406,6 +407,7 @@ def download_choice(
         result.error = clean_message(f"No se pudo guardar la descarga: {exc}")
     finally:
         if staging is not None:
+            gc.collect()  # closes files left open by a cancelled download, which Windows keeps
             shutil.rmtree(staging, ignore_errors=True)
     if result.success:
         job.log("success", f"Completado: {result.filepath}")

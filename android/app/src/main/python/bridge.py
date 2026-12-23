@@ -108,6 +108,8 @@ def versions() -> str:
 
 def log(level: str, message: str) -> None:
     """Keep recent messages in a file that can be copied from the settings."""
+    if re.match(r"\[download\]\s+[\d.]+%", message):  # would push the useful messages out
+        return
     path = _files / "log.txt"
     with _log_lock:
         try:

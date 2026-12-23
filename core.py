@@ -6,6 +6,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import yt_dlp
 from yt_dlp.utils import DownloadError
@@ -108,6 +109,21 @@ def detect_js_runtimes() -> dict[str, dict[str, str | None]]:
     return runtimes
 
 
+def is_youtube(url: str) -> bool:
+    host = (urlsplit(url if "://" in url else f"https://{url}").hostname or "").lower()
+    return any(host == site or host.endswith(f".{site}")
+               for site in ("youtube.com", "youtu.be", "youtube-nocookie.com"))
+
+
+def light_first(url: str) -> bool:
+    """Whether to try YouTube without JavaScript and without a session before anything else.
+
+    QuickJS needs tens of seconds to solve the challenge of YouTube, and public videos offer
+    the same qualities without it.
+    """
+    return is_youtube(url) and set(detect_js_runtimes()) == {"quickjs"}
+
+
 def is_audio_format(fmt: str) -> bool:
     """Return True if the target format is audio-only."""
     return fmt.lower().strip() in AUDIO_FORMATS
@@ -177,33 +193,46 @@ def build_ydl_opts(
     options: DownloadOptions,
     *,
     fallback: bool = False,
+    light: bool = False,
+    hls: bool = False,
     log_cb: LogCallback | None = None,
     progress_hooks: list[Callable[[dict[str, Any]], None]] | None = None,
     postprocessor_hooks: list[Callable[[dict[str, Any]], None]] | None = None,
 ) -> dict[str, Any]:
-    """Build a yt-dlp options dictionary from DownloadOptions."""
+    """Build a yt-dlp options dictionary from DownloadOptions.
+
+    `fallback` avoids merging, `light` avoids JavaScript and cookies, and `hls` only accepts
+    formats made of fragments.
+    """
     fmt = options.media_format.lower().strip()
     if fmt not in ALL_FORMATS:
         raise ValueError(f"Formato no soportado: {options.media_format}")
 
     # Long titles would exceed the Windows path limit.
     template = options.filename_template.replace("%(title)s", "%(title).150B")
-    outtmpl = str(options.output_dir / template)
     ydl_opts: dict[str, Any] = {
-        "outtmpl": outtmpl,
+        "outtmpl": template,
+        # Also holds the files that test a format; the working folder is read-only on Android.
+        "paths": {"home": str(options.output_dir)},
         "noplaylist": not options.allow_playlist,
         "no_color": True,
         "logger": _YDLLogger(log_cb),
     }
 
-    js_runtimes = detect_js_runtimes()
-    if js_runtimes:
+    js_runtimes = {} if light else detect_js_runtimes()
+    if js_runtimes or light:
         ydl_opts["js_runtimes"] = js_runtimes
     if options.playlist_items:
         ydl_opts["playlist_items"] = options.playlist_items
     if options.format_sort:
         ydl_opts["format_sort"] = list(options.format_sort)
-    _apply_cookies(ydl_opts, options.cookies_text, options.cookies_from_browser)
+    if not light:
+        _apply_cookies(ydl_opts, options.cookies_text, options.cookies_from_browser)
+    if any(is_youtube(url) for url in options.urls):
+        # YouTube lists links that it then rejects with a 403: try each one before choosing it.
+        ydl_opts["check_formats"] = "selected"
+        ydl_opts["concurrent_fragment_downloads"] = 4
+    only = "[protocol^=m3u8]" if hls else ""
 
     if progress_hooks:
         ydl_opts["progress_hooks"] = progress_hooks
@@ -213,7 +242,7 @@ def build_ydl_opts(
     postprocessors: list[dict[str, Any]] = []
 
     if is_audio_format(fmt):
-        ydl_opts["format"] = "bestaudio/best"
+        ydl_opts["format"] = f"bestaudio{only}/best{only}"
         postprocessors.append(
             {
                 "key": "FFmpegExtractAudio",
@@ -236,7 +265,9 @@ def build_ydl_opts(
     else:
         quality = options.video_quality.lower().strip()
         if quality == "best":
-            ydl_opts["format"] = "best" if fallback else "bestvideo+bestaudio/best"
+            ydl_opts["format"] = (
+                "best" if fallback else f"bestvideo{only}+bestaudio{only}/best{only}"
+            )
         else:
             # Vertical videos have heights such as 1920 or 640.
             if not (quality.isascii() and quality.isdigit() and int(quality) > 0):
@@ -245,7 +276,7 @@ def build_ydl_opts(
             ydl_opts["format"] = (
                 f"best[height<=?{quality}]"
                 if fallback
-                else f"bestvideo[height<={quality}]+bestaudio/best[height<=?{quality}]"
+                else f"bestvideo[height<={quality}]{only}+bestaudio{only}/best[height<=?{quality}]{only}"
             )
 
         if not fallback:
@@ -289,7 +320,7 @@ def _resolve_output_filepath(
     if not info:
         return last_filepath
     if "entries" in info and info["entries"]:
-        return str(Path(ydl.params["outtmpl"]["default"]).parent)
+        return ydl.params["paths"]["home"]
     prepared = Path(ydl.prepare_filename(info))
     if is_audio_format(target_fmt):
         candidate = prepared.with_suffix(f".{target_fmt}")
@@ -298,6 +329,33 @@ def _resolve_output_filepath(
     if prepared.exists():
         return str(prepared)
     return str(prepared.with_suffix(f".{target_fmt}")) if is_audio_format(target_fmt) else str(prepared)
+
+
+def _attempts(url: str, fmt: str, has_ffmpeg: bool) -> list[tuple[dict[str, bool], str]]:
+    """Ways of downloading a link, in order, each with the message that announces it."""
+    attempts: list[tuple[dict[str, bool], str]] = []
+    light = light_first(url)
+    if is_youtube(url):
+        attempts += [
+            ({"light": light}, ""),
+            ({"light": light, "hls": True}, "YouTube rechazó la descarga; intentando por fragmentos..."),
+        ]
+        if light:
+            attempts.append(({}, "Intentando el método completo de YouTube; puede tardar un poco..."))
+    else:
+        attempts.append(({}, ""))
+    if not is_audio_format(fmt) and not (is_youtube(url) and has_ffmpeg):
+        attempts.append((
+            {"fallback": True}, "No se pudo combinar video+audio; intentando método alterno..."))
+    return attempts
+
+
+def _main_error(url: str, errors: list[str]) -> str:
+    """Error that explains a failed download: a missing format is only a consequence."""
+    causes = [e for e in errors if "Requested format is not available" not in e]
+    if is_youtube(url) and (not causes or "HTTP Error 403" in causes[-1]):
+        return "YouTube rechazó la descarga. Espera unos minutos y vuelve a intentarlo."
+    return (causes or errors)[-1]
 
 
 def download_media(
@@ -395,83 +453,40 @@ def download_media(
         if log_cb:
             log_cb("info", f"[{idx}/{total}] Procesando: {url}")
 
-        preferred_opts = build_ydl_opts(
-            options,
-            fallback=False,
-            log_cb=log_cb,
-            progress_hooks=[_progress_hook],
-            postprocessor_hooks=[_postprocessor_hook],
-        )
-
-        try:
-            with yt_dlp.YoutubeDL(preferred_opts) as ydl:
-                info = ydl.extract_info(url, download=True)
-                filepath = _resolve_output_filepath(ydl, info, last_filepath[0], fmt)
-                title = info.get("title") if isinstance(info, dict) else None
-            results.append(
-                DownloadResult(
-                    url=url,
-                    success=True,
-                    title=title,
-                    filepath=filepath,
-                )
-            )
-            if log_cb:
-                log_cb("success", f"Completado [{idx}/{total}]: {filepath or title or url}")
-        except DownloadCancelledError as exc:
-            results.append(DownloadResult(url=url, success=False, error=str(exc)))
-            if log_cb:
-                log_cb("warning", f"Cancelado [{idx}/{total}]: {url}")
-        except DownloadError as exc:
-            if is_audio_format(fmt):
-                results.append(DownloadResult(url=url, success=False, error=str(exc)))
-                if log_cb:
-                    log_cb("error", f"Error [{idx}/{total}]: {exc}")
-                continue
-
-            if log_cb:
-                log_cb(
-                    "warning",
-                    "No se pudo combinar video+audio; intentando método alterno...",
-                )
-            fallback_opts = build_ydl_opts(
+        attempts = _attempts(url, fmt, bool(ffmpeg_path))
+        errors: list[str] = []
+        for number, (attempt, note) in enumerate(attempts, start=1):
+            if number > 1 and log_cb:
+                log_cb("warning", note)
+            last_filepath[0] = None
+            ydl_opts = build_ydl_opts(
                 options,
-                fallback=True,
+                **attempt,
                 log_cb=log_cb,
                 progress_hooks=[_progress_hook],
                 postprocessor_hooks=[_postprocessor_hook],
             )
             try:
-                with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     info = ydl.extract_info(url, download=True)
                     filepath = _resolve_output_filepath(ydl, info, last_filepath[0], fmt)
                     title = info.get("title") if isinstance(info, dict) else None
-                results.append(
-                    DownloadResult(
-                        url=url,
-                        success=True,
-                        title=title,
-                        filepath=filepath,
-                    )
-                )
+            except DownloadCancelledError as exc:
+                results.append(DownloadResult(url=url, success=False, error=str(exc)))
                 if log_cb:
-                    log_cb(
-                        "success",
-                        f"Completado (método alterno) [{idx}/{total}]: {filepath or title or url}",
-                    )
-            except DownloadCancelledError as cancel_exc:
-                results.append(
-                    DownloadResult(url=url, success=False, error=str(cancel_exc))
-                )
-            except Exception as fallback_exc:
-                results.append(
-                    DownloadResult(url=url, success=False, error=str(fallback_exc))
-                )
+                    log_cb("warning", f"Cancelado [{idx}/{total}]: {url}")
+                break
+            except Exception as exc:
+                errors.append(str(exc))
                 if log_cb:
-                    log_cb("error", f"Error [{idx}/{total}]: {fallback_exc}")
-        except Exception as exc:
-            results.append(DownloadResult(url=url, success=False, error=str(exc)))
+                    log_cb("error", f"Error [{idx}/{total}], intento {number}: {exc}")
+                if isinstance(exc, DownloadError) and number < len(attempts):
+                    continue
+                results.append(DownloadResult(url=url, success=False, error=_main_error(url, errors)))
+                break
+            results.append(DownloadResult(url=url, success=True, title=title, filepath=filepath))
             if log_cb:
-                log_cb("error", f"Error [{idx}/{total}]: {exc}")
+                log_cb("success", f"Completado [{idx}/{total}]: {filepath or title or url}")
+            break
 
     return results
