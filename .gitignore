@@ -18,5 +18,8 @@ dist/
 *.opus
 .ytdl-*/
 
+# Local agent tooling
+.atl/
+
 # Credentials
 cookies*.txt

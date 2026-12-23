@@ -7,10 +7,13 @@ datas = []
 binaries = []
 hiddenimports = []
 datas += collect_data_files('certifi')
+hiddenimports += collect_submodules('gallery_dl')
 hiddenimports += collect_submodules('mutagen')
 tmp_ret = collect_all('yt_dlp')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('yt_dlp_ejs')
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+tmp_ret = collect_all('gallery_dl')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
