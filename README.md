@@ -1,13 +1,24 @@
-# Descargador universal (GUI + CLI)
+# Descargador universal
 
-Herramienta para descargar videos, audio, imágenes, GIF y galerías desde un link, con interfaz gráfica de escritorio (`YTDownloader.exe`), CLI (`ytdl.cmd` / `ytdl.exe`) y modo interactivo por consola. Al analizar un link muestra las opciones de descarga que realmente existen para él.
+Pega el link de una red social y elige qué descargar: video, audio, imagen, GIF o la galería completa. Muestra solo las opciones que existen para ese link. Funciona en Windows, en Android y desde la terminal.
+
+![Las seis ediciones en el PC](docs/escritorio.jpg)
+
+![Las seis ediciones en el celular](docs/celular.jpg)
 
 Usa `yt-dlp` (video y audio), `gallery-dl` (imágenes y galerías), las etiquetas OpenGraph de la página como respaldo y `ffmpeg` para las conversiones.
 
-## Requisitos
-- Python 3.9+ (si ejecutas desde código fuente; el entorno virtual ya está en `.venv`) y las dependencias de `requirements.txt`
-- `ffmpeg` en el `PATH` (necesario para convertir audio, imágenes y GIF, combinar video+audio e incrustar metadatos/miniaturas)
-- Conexión a internet
+## Instalación en Windows
+
+Necesitas [Python 3.11](https://www.python.org/downloads/) y `ffmpeg` en el `PATH`. Desde la carpeta del proyecto:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe gui.py
+```
+
+Para tener un ejecutable que no dependa de Python, consulta «Generar los ejecutables».
 
 ## Sitios y límites
 
@@ -20,15 +31,19 @@ Pensado para publicaciones de YouTube, X (Twitter), Instagram, Pinterest, TikTok
 
 ## Sesión y cookies
 
-Por defecto no se usan cookies. Si las activas, elige un archivo `cookies.txt` (formato Netscape) o el perfil de Firefox. El archivo se lee, pero nunca se modifica, y la elección no se guarda en la configuración. Las cookies dan acceso a tu cuenta: no compartas ese archivo.
+Por defecto no se usan cookies. En el PC, si las activas, elige un archivo `cookies.txt` (formato Netscape) o el perfil de Firefox. El archivo se lee, pero nunca se modifica, y la elección no se guarda en la configuración. Las cookies dan acceso a tu cuenta: no compartas ese archivo.
 
-## 1. Ejecutable de escritorio (GUI)
+## Programa de escritorio
 
-Abre directamente:
+La ventana tiene seis ediciones: **Rias**, **Riyo**, **Rebecca**, **Maka**, **School Days** y **Lain**. Cada una tiene su personaje, sus colores y un panel con adornos de su serie. Se cambian con los retratos en pixel art de la parte superior y la elección se recuerda. Las animaciones se desactivan si Windows tiene apagados los efectos de animación.
 
-```text
-dist\YTDownloader.exe
-```
+En la lista, un clic elige una opción por link; con Ctrl + clic (o clic en la marca) se eligen varias. La marca rellena indica lo que se va a descargar.
+
+La edición **Lain** es una consola. Pega un link y pulsa Enter para ver sus opciones numeradas; escribe los números (`1 3`) o pulsa Enter para descargar las recomendadas. `mp3 <link>`, `mp4 <link>`, `gif <link>` e `imagen <link>` descargan directamente, y las teclas F1 a F9 son accesos directos. `ayuda` muestra todos los comandos.
+
+Para añadir una edición: guarda la imagen en `assets/<clave>.jpg` y sus sprites en `assets/sprites/`, agrega las entradas de `THEMES`, `SPRITES` y `FIGURES` en `gui_theme.py` y dibuja su borde y su icono en `gui_art.py`.
+
+Para descargar:
 
 1. Pega uno o varios links (el botón **Pegar** inicia el análisis; también puedes pulsar **Analizar**).
 2. Elige una o varias opciones de la lista (Ctrl o Shift para selección múltiple). La recomendada viene marcada; seleccionar la fila del link equivale a elegir su recomendada.
@@ -38,14 +53,34 @@ Según el contenido se ofrecen video por resolución, audio (`mp3`, `m4a`, `wav`
 
 Nunca se sobrescribe un archivo existente (se agrega ` (2)`, ` (3)`...). Las galerías de varios archivos se guardan en una subcarpeta con el título.
 
-## 2. Uso por CLI
+## App para Android
+
+La carpeta `android/` contiene la misma herramienta para el celular (Android 10 o superior, 64 bits), con las seis ediciones. El motor es el mismo código Python de escritorio.
+
+![Panel al compartir un link y pantallas de carga](docs/compartir.jpg)
+
+- **Compartir**: en cualquier red social, toca «Compartir» y elige **Descargar**. La descarga empieza sin salir de esa aplicación y el archivo queda en la galería. En Ajustes puedes hacer que pregunte el formato antes.
+- **Pegar un link**: muestra las mismas opciones que el programa de escritorio.
+- El icono, la entrada del menú de compartir y la pantalla de carga siguen la edición elegida. El icono cambia al salir de la aplicación.
+- El contenido que exige una cuenta necesita iniciar sesión en Ajustes o importar un `cookies.txt`. La sesión se guarda solo en el celular.
+- Si un sitio deja de funcionar, usa «Buscar actualización» en Ajustes.
+
+Para generar `dist\Descargador.apk` se necesitan Android Studio (SDK y Java) y el entorno `.venv` con Python 3.11:
+
+```powershell
+.\build-android.ps1
+```
+
+El APK se firma con la clave de depuración del equipo donde se compila: sirve para instalarlo directamente, no para publicarlo en una tienda. Para actualizarlo sin desinstalar, compílalo siempre en el mismo equipo. Los dibujos se exportan desde el arte de escritorio con `tools/mobile_assets.py`.
+
+## Uso por terminal
 
 Puedes usar cualquiera de estas tres formas (con los mismos flags):
 - `.\ytdl.cmd ...` (usa `.venv\Scripts\python.exe downloader.py`)
 - `.\dist\ytdl.exe ...` (ejecutable autónomo sin depender de Python)
 - `.\.venv\Scripts\python.exe downloader.py ...`
 
-Sin `-f`, se analiza el link y se descarga la opción recomendada. Con `-f mp4|mkv|webm|mp3|m4a|wav|flac|opus` se descarga directamente con `yt-dlp`, como antes. `-f original|jpg|png|gif` analiza el link y busca ese formato. `-q` acepta `best` o una altura en píxeles.
+Sin `-f`, se analiza el link y se descarga la opción recomendada. Con `-f mp4|mkv|webm|mp3|m4a|wav|flac|opus` se descarga directamente con `yt-dlp`. `-f original|jpg|png|gif` analiza el link y busca ese formato. `-q` acepta `best` o una altura en píxeles.
 
 | Flag | Función |
 |---|---|
@@ -90,15 +125,15 @@ Ver todas las opciones con `.\ytdl.cmd --help`.
 
 Si ejecutas `downloader.py` o `ytdl.cmd` sin argumentos (o con `--interactive`), el asistente pide los links, muestra las opciones numeradas de cada uno y permite elegir una o varias.
 
-## 3. Recompilar los ejecutables
+## Generar los ejecutables
 
-Si actualizas `yt-dlp` o modificas el código, regenera `dist\YTDownloader.exe` y `dist\ytdl.exe` ejecutando:
+Crea o actualiza `dist\YTDownloader.exe` y `dist\ytdl.exe` ejecutando:
 
 ```powershell
 .\build.ps1
 ```
 
-## 4. Transcriptor (`transcribir.py`)
+## Transcriptor (`transcribir.py`)
 
 Para transcribir archivos descargados usando `faster-whisper`:
 
@@ -106,12 +141,12 @@ Para transcribir archivos descargados usando `faster-whisper`:
 .\.venv\Scripts\python.exe transcribir.py
 ```
 
-## 5. Pruebas
+## Pruebas
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-## Licencias
+## Créditos y licencias
 
-`gallery-dl` se distribuye bajo GPL-2.0. Esto solo es relevante si distribuyes los ejecutables a terceros: en ese caso debes cumplir los términos de esa licencia.
+Los personajes y las ilustraciones pertenecen a sus autores; están detallados en [CREDITS.md](CREDITS.md), junto con las licencias de los programas incluidos. Si distribuyes los ejecutables o el APK, debes cumplir los términos de la GPL de `gallery-dl` y `youtubedl-android`.
