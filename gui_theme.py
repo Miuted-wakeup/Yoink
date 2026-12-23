@@ -120,9 +120,9 @@ def style_title_bar(root: tk.Tk, colour: str, light: bool) -> None:
 
 # --- Sprites ----------------------------------------------------------------
 
-# Frames and enlargement of the full-body sprites; Riyo only has a portrait.
+# Frames of the portraits; file, frames and enlargement of the full-body sprites.
 SPRITES = {"rias": 10, "riyo": 16, "rebecca": 12, "maka": 6, "schooldays": 16, "lain": 12}
-FIGURES = {"rias": ("rias-full", 10, 2), "riyo": ("riyo-full", 16, 2), "rebecca": ("rebecca-full", 12, 1),
+FIGURES = {"rias": ("rias-full", 10, 2), "riyo": ("riyo-full", 16, 2), "rebecca": ("rebecca-full", 12, 2),
            "maka": ("maka-full", 6, 2), "schooldays": ("schooldays-full", 16, 2)}
 
 
