@@ -31,10 +31,12 @@ Out of scope: Play Store publication, iOS, transcription.
 - [x] A6 Release APK built (`build-android.ps1` → `dist/Descargador.apk`)
 - [ ] A7 Installed and tried on the phone: engine, share menu, icon change, notifications, gallery
 - [x] A8 YouTube downloads failed on the phone: cause found, engine corrected, APK 1.1 built
-- [ ] A8b YouTube download confirmed on the phone with APK 1.1
+- [ ] A8b YouTube download confirmed on the phone with APK 1.2
 - [x] A9 Riyo sprite redrawn at the level of Rias and Maka, in both programs
 - [x] A10 School Days sprite (Kotonoha) redrawn at the same level, in both programs
 - [x] A11 The six characters in one pixel-art style (the one of Rias and Maka), in both programs
+- [x] A12 YouTube asked for a session that could not be opened in the app: session added, blocked network explained, APK 1.2 built
+- [ ] A12b YouTube sign-in confirmed on the phone with a real account
 
 ## Acceptance
 - Sharing a link downloads the best quality without leaving the current app, and the file appears in the gallery.
@@ -61,6 +63,9 @@ Committed on `main` at the user's request, one commit per area.
 - A10 (user request): Kotonoha was drawn from scratch (16 frames): long straight hair, violet eyes, school uniform with bow and pleated skirt, bloody kitchen knife with a glint and a falling drop.
 - A11 (user request): the first versions of A9 and A10 used pixels half the size of the others and broke the set. Riyo, Kotonoha, Rebecca and Lain were redrawn on the grid of Rias and Maka: big pixels (the strip is shown at 2x), one-cell black outline, four or five flat tones per material, small face with two-row eyes. Cells per frame: Riyo 85x63, Rebecca 70x53, Kotonoha 44x56; every portrait is a 26x26 drawing stored at 52x52. Rebecca keeps the pose of the sprite of yaomon17 and Lain the haircut of the portrait of 1X03. Rias and Maka were not touched.
 - A9, A10 and A11 were seen in the desktop window and in the Compose screens rendered on the PC (home, share panel, edition buttons). APK 1.1 and `YTDownloader.exe` were rebuilt and contain the same sprite files as `assets/sprites/`. The three README pictures in `docs/` are up to date. The scripts that draw the sprites are kept in `preview/fuente-sprites/estilo-comun/` (ignored by Git).
+- A12 (user report with APK 1.1): YouTube said that the site asks for a session and YouTube was not in the list. Two causes: `Sessions.SITES` did not include it, and since mid-December 2026 YouTube rejects many networks with "Sign in to confirm you're not a bot", also for public videos (yt-dlp issues 18300 and 10128). The raw error of the phone is not known: the log only kept the translated message.
+- A12 change: YouTube is the first site of the list, with Google's page, the unmodified identity of the web view (as Metrolist and YTDLnis do) and `LOGIN_INFO` as proof of having signed in; the web view forgets the session after copying it, because YouTube renews the one of an open page. The engine recognises the blocked network, tries again through IPv4 and keeps what worked; the app says to change the network or sign in, with a retry button. The prepared player is kept (three files of 5 MB), which halves the wait of QuickJS. The log keeps the raw causes.
+- A12 checks: `tests.test_youtube` and `tests.test_media` passed (38, 3 new). On the PC, YouTube's real rejection was obtained with the TV client and went through `bridge.analyze` with the right message and log; the cookies file of the app counts as an account for yt-dlp (made-up values, which YouTube cancels); prepared player 23 s, then 12 s; Google's sign-in page answers 200 to the identity of a web view. The settings and the failed share were rendered on the PC. NOT verified: signing in with a real account, and anything on the phone.
 
 ## Next step
-Confirm A8b and the points of A7, then prepare the public repository.
+Confirm A8b, A12b and the points of A7, then prepare the public repository.

@@ -33,6 +33,8 @@ Pensado para publicaciones de YouTube, X (Twitter), Instagram, Pinterest, TikTok
 
 Por defecto no se usan cookies. En el PC, si las activas, elige un archivo `cookies.txt` (formato Netscape) o el perfil de Firefox. El archivo se lee, pero nunca se modifica, y la elección no se guarda en la configuración. Las cookies dan acceso a tu cuenta: no compartas ese archivo.
 
+YouTube a veces bloquea la red desde la que se descarga y pide una sesión incluso para videos públicos. Suele bastar con cambiar de red, apagar la VPN o esperar unas horas. Si no, usa una sesión, mejor de una cuenta secundaria: Google puede suspender las que descargan mucho.
+
 ## Programa de escritorio
 
 La ventana tiene seis ediciones: **Rias**, **Riyo**, **Rebecca**, **Maka**, **School Days** y **Lain**. Cada una tiene su personaje, sus colores y un panel con adornos de su serie. Se cambian con los retratos en pixel art de la parte superior y la elección se recuerda. Las animaciones se desactivan si Windows tiene apagados los efectos de animación.
@@ -62,7 +64,7 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 - **Compartir**: en cualquier red social, toca «Compartir» y elige **Descargar**. La descarga empieza sin salir de esa aplicación y el archivo queda en la galería. En Ajustes puedes hacer que pregunte el formato antes.
 - **Pegar un link**: muestra las mismas opciones que el programa de escritorio.
 - El icono, la entrada del menú de compartir y la pantalla de carga siguen la edición elegida. El icono cambia al salir de la aplicación.
-- El contenido que exige una cuenta necesita iniciar sesión en Ajustes o importar un `cookies.txt`. La sesión se guarda solo en el celular.
+- El contenido que exige una cuenta, o YouTube cuando bloquea la red, necesita iniciar sesión en Ajustes o importar un `cookies.txt`. La sesión se guarda solo en el celular.
 - Si un sitio deja de funcionar, usa «Buscar actualización» en Ajustes.
 
 Para generar `dist\Descargador.apk` se necesitan Android Studio (SDK y Java) y el entorno `.venv` con Python 3.11:

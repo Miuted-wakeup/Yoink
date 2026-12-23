@@ -94,9 +94,15 @@ class MediaAnalysis:
 
 
 class AnalysisError(Exception):
-    def __init__(self, message: str, needs_login: bool = False) -> None:
+    """`blocked` means that the site rejects this network; `causes` are the raw extractor errors."""
+
+    def __init__(
+        self, message: str, needs_login: bool = False, blocked: bool = False, causes: Sequence[str] = ()
+    ) -> None:
         super().__init__(message)
         self.needs_login = needs_login
+        self.blocked = blocked
+        self.causes = list(causes)
 
 
 def classify_kind(ext: str, hint: str = "") -> MediaKind | None:
@@ -408,6 +414,7 @@ _LOGIN = re.compile(
     r"|authrequired|challenge|registered users",
     re.IGNORECASE,
 )
+_BOT_CHECK = re.compile(r"confirm you.re not a bot", re.IGNORECASE)
 _NOT_FOUND = re.compile(r"\b404\b|\b410\b|not ?found|does not exist|removed|unavailable", re.IGNORECASE)
 _NETWORK = re.compile(r"getaddrinfo|timed? ?out|connection|resolve host|network is unreachable", re.IGNORECASE)
 
@@ -417,6 +424,17 @@ LOGIN_MESSAGE = (
     "(en la consola: --cookies o --cookies-from-browser firefox)."
 )
 
+BLOCKED_MESSAGE = (
+    "YouTube bloqueó por ahora esta conexión y pide una sesión. Prueba con otra red o sin VPN, "
+    "espera unas horas, o selecciona un archivo cookies.txt o Firefox en «Sesión» "
+    "(en la consola: --cookies o --cookies-from-browser firefox)."
+)
+
+
+def is_bot_check(error: str | None) -> bool:
+    """Whether YouTube asks for a session because of the network and not because of the video."""
+    return bool(_BOT_CHECK.search(error or ""))
+
 
 def needs_login(errors: Sequence[str]) -> bool:
     return any(_LOGIN.search(e) for e in errors)
@@ -424,16 +442,21 @@ def needs_login(errors: Sequence[str]) -> bool:
 
 def explain_failure(errors: Sequence[str]) -> AnalysisError:
     """Turn raw extractor errors into one clear Spanish explanation."""
-    if needs_login(errors):
-        return AnalysisError(LOGIN_MESSAGE, needs_login=True)
-    if any(_NOT_FOUND.search(e) for e in errors):
-        return AnalysisError("El contenido no existe o ya no está disponible. Revisa el link.")
-    if any(_NETWORK.search(e) for e in errors):
-        return AnalysisError("No se pudo conectar con el sitio. Revisa tu conexión e intenta de nuevo.")
-    return AnalysisError(
-        "No se encontró contenido descargable en este link. Comprueba que apunte a una "
-        "publicación con video, imagen o GIF; si el sitio cambió, actualiza los extractores."
-    )
+    blocked, login = any(map(is_bot_check, errors)), needs_login(errors)
+    if blocked:
+        message = BLOCKED_MESSAGE
+    elif login:
+        message = LOGIN_MESSAGE
+    elif any(_NOT_FOUND.search(e) for e in errors):
+        message = "El contenido no existe o ya no está disponible. Revisa el link."
+    elif any(_NETWORK.search(e) for e in errors):
+        message = "No se pudo conectar con el sitio. Revisa tu conexión e intenta de nuevo."
+    else:
+        message = (
+            "No se encontró contenido descargable en este link. Comprueba que apunte a una "
+            "publicación con video, imagen o GIF; si el sitio cambió, actualiza los extractores."
+        )
+    return AnalysisError(message, blocked or login, blocked, errors)
 
 
 def _has_media(probe: ProbeResult | None) -> bool:

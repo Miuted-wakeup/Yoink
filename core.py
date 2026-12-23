@@ -27,6 +27,10 @@ VIDEO_QUALITIES: tuple[str, ...] = (
 )
 AUDIO_QUALITIES: tuple[str, ...] = ("0", "320", "256", "192", "128", "96")
 
+# Local address of the connections to YouTube: None lets the system choose and "0.0.0.0" only uses
+# IPv4. The analysis changes it when YouTube rejects the usual one.
+youtube_address: str | None = None
+
 
 class DownloadCancelledError(Exception):
     """Raised when a download is cancelled by the user."""
@@ -232,6 +236,7 @@ def build_ydl_opts(
         # YouTube lists links that it then rejects with a 403: try each one before choosing it.
         ydl_opts["check_formats"] = "selected"
         ydl_opts["concurrent_fragment_downloads"] = 4
+        ydl_opts["source_address"] = youtube_address
     only = "[protocol^=m3u8]" if hls else ""
 
     if progress_hooks:

@@ -12,6 +12,7 @@ import core
 import engines
 from core import DownloadOptions
 from engines import CookieSource
+from media import explain_failure
 
 VIDEO = "https://youtu.be/II7TF2WXF2Q"
 QUICKJS = {"quickjs": {"path": "/bin/qjs"}}
@@ -19,6 +20,7 @@ NODE = {"node": {"path": None}}
 FORBIDDEN = DownloadError("ERROR: unable to download video data: HTTP Error 403: Forbidden")
 NO_FORMAT = DownloadError("ERROR: [youtube] x: Requested format is not available. Use --list-formats")
 AGE = DownloadError("ERROR: [youtube] x: Sign in to confirm your age")
+BOT = DownloadError("ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser")
 FOUND = {"title": "T", "extractor": "youtube", "formats": [
     {"format_id": "1", "height": 360, "vcodec": "avc1", "acodec": "none", "protocol": "https"}]}
 
@@ -142,6 +144,38 @@ class AnalysisTests(YoutubeTest):
         result, calls = self.probe(AGE, url="https://instagram.com/reel/x")
         self.assertEqual((len(calls), calls[0]["js_runtimes"]), (1, QUICKJS))
         self.assertIn("confirm your age", result.error)
+
+
+class BlockedNetworkTests(YoutubeTest):
+    def setUp(self):
+        self.addCleanup(setattr, core, "youtube_address", None)
+
+    def probe(self, *outcomes, cookies=CookieSource()):
+        return self.run_with(lambda: engines.probe_ytdl(VIDEO, cookies, False), *outcomes)
+
+    def test_ipv4_is_tried_and_kept_for_the_download(self):
+        result, calls = self.probe(BOT, FOUND)
+        self.assertEqual((len(result.items), [c["source_address"] for c in calls]), (1, [None, "0.0.0.0"]))
+        _, downloads = self.download(FOUND)
+        self.assertEqual(downloads[0]["source_address"], "0.0.0.0")
+        _, others = self.download(FOUND, url="https://instagram.com/reel/x")
+        self.assertNotIn("source_address", others[0])
+
+    def test_session_is_used_when_no_address_works(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "cookies.txt")
+            path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            result, calls = self.probe(BOT, BOT, FOUND, cookies=CookieSource("file", str(path)))
+        self.assertEqual(len(result.items), 1)
+        self.assertEqual(["cookiefile" in c for c in calls], [False, False, True])
+        self.assertEqual((calls[2]["js_runtimes"], core.youtube_address), (QUICKJS, None))
+
+    def test_error_tells_a_blocked_network_from_a_restricted_video(self):
+        blocked, restricted = explain_failure([str(BOT)]), explain_failure([str(AGE)])
+        self.assertEqual((blocked.needs_login, blocked.blocked), (True, True))
+        self.assertEqual((restricted.needs_login, restricted.blocked), (True, False))
+        self.assertIn("otra red", str(blocked))
+        self.assertEqual(blocked.causes, [str(BOT)])
 
 
 if __name__ == "__main__":

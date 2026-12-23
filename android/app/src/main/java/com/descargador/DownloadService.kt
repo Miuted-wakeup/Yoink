@@ -144,7 +144,7 @@ class DownloadService : Service() {
                 notifyProgress(job, false)
             }
         }
-        val result = Engine.download(job.id, analysis.id, choice.id, folder.path, Settings.engineOptions(), listener)
+        val result = Engine.download(job.id, analysis, choice.id, folder.path, Settings.engineOptions(), listener)
         if (result.cancelled || !job.phase.active) {
             job.phase = Phase.CANCELLED
             return null

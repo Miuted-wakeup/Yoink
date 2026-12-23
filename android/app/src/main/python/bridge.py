@@ -24,6 +24,7 @@ from typing import Any
 # H.264 and AAC play in every gallery and can be sent by any chat; resolution goes first.
 FORMAT_SORT = ("res", "vcodec:h264", "lang", "quality", "fps", "hdr:12", "acodec:aac")
 KEPT_ANALYSES = 20
+KEPT_PLAYERS = 3
 LOG_LIMIT = 200_000
 
 _files = Path(".")
@@ -86,6 +87,26 @@ def _use_updates(files: Path) -> None:
         pointer.unlink()
 
 
+def _keep_players(files: Path) -> None:
+    """Keep the player of YouTube once prepared: QuickJS takes half the time with a session.
+
+    yt-dlp has this cache turned off because it never removes the old files, of 5 MB each.
+    """
+    from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+    from yt_dlp.version import __version__
+
+    folder = files / ".cache/yt-dlp/challenge-solver"
+    mark = folder / "stamp"
+    if not (mark.is_file() and mark.read_text() == __version__):
+        # What another version prepared may not work with this one.
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        mark.write_text(__version__)
+    for old in sorted(folder.glob("player*"), key=os.path.getmtime)[:-KEPT_PLAYERS]:
+        old.unlink()
+    EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+
+
 def setup(files_dir: str, native_dir: str, cache_dir: str) -> str:
     global _files
     _files, native = Path(files_dir), Path(native_dir)
@@ -95,6 +116,11 @@ def setup(files_dir: str, native_dir: str, cache_dir: str) -> str:
     os.environ["PATH"] = f"{_link_programs(native, _files)}:{os.environ.get('PATH', '/system/bin')}"
     _use_updates(_files)
     import universal  # noqa: F401  (loads the extractors)
+
+    try:
+        _keep_players(_files)
+    except Exception:  # it only saves time, and an update of yt-dlp may change it
+        log("warning", traceback.format_exc())
 
     return versions()
 
@@ -142,8 +168,8 @@ def analyze(url: str, cookies: str, playlist: bool) -> str:
     try:
         analysis = universal.analyze_url(url, cookies=source, allow_playlist=playlist, log_cb=log)
     except AnalysisError as exc:
-        log("error", f"{url}: {exc}")
-        return json.dumps({"error": str(exc), "login": exc.needs_login})
+        log("error", " | ".join([f"{url}: {exc}", *exc.causes]))
+        return json.dumps({"error": str(exc), "login": exc.needs_login, "blocked": exc.blocked})
     except Exception as exc:
         log("error", traceback.format_exc())
         return json.dumps({"error": f"No se pudo analizar el link: {exc}", "login": False})
@@ -167,6 +193,7 @@ def analyze(url: str, cookies: str, playlist: bool) -> str:
 def download(job: int, number: int, choice_id: str, folder: str, settings: str, listener: Any) -> str:
     import universal
     from engines import CookieSource
+    from media import is_bot_check
 
     event = _events.setdefault(job, threading.Event())
     analysis = _analyses.get(number)
@@ -192,8 +219,9 @@ def download(job: int, number: int, choice_id: str, folder: str, settings: str, 
     try:
         result = universal.download_choice(
             analysis, choice, Path(folder), options, progress, log, event)
+        blocked = is_bot_check(result.error)
         return json.dumps({"files": result.filepaths, "error": result.error or "",
-                           "cancelled": event.is_set()})
+                           "login": blocked, "blocked": blocked, "cancelled": event.is_set()})
     except Exception as exc:
         log("error", traceback.format_exc())
         return json.dumps({"files": [], "error": f"No se pudo descargar: {exc}",

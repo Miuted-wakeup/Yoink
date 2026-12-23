@@ -32,9 +32,17 @@ import androidx.compose.ui.viewinterop.AndroidView
  * only sends each cookie to its own site.
  */
 object Sessions {
-    class Site(val name: String, val login: String, vararg val domains: String)
+    /** [proof] is a cookie that only exists after signing in, for sites that also give some to visitors. */
+    class Site(val name: String, val login: String, vararg val domains: String, val proof: String? = null)
 
+    private val YOUTUBE = Site(
+        "YouTube",
+        "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&hl=es&continue=" +
+            "https%3A%2F%2Fm.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26hl%3Des%26next%3D%252F",
+        "youtube.com", "youtu.be", proof = "LOGIN_INFO",
+    )
     val SITES = listOf(
+        YOUTUBE,
         Site("Instagram", "https://www.instagram.com/accounts/login/", "instagram.com"),
         Site("TikTok", "https://www.tiktok.com/login", "tiktok.com"),
         Site("X (Twitter)", "https://x.com/i/flow/login", "x.com", "twitter.com"),
@@ -50,8 +58,21 @@ object Sessions {
     private fun lines(): List<List<String>> = runCatching { Settings.cookiesFile.readLines() }.getOrDefault(emptyList())
         .map { it.removePrefix("#HttpOnly_").split('\t') }.filter { it.size == 7 && !it[0].startsWith("#") }
 
-    private fun belongs(line: List<String>, site: Site) =
-        site.domains.any { line[0].trimStart('.') == it || line[0].endsWith(".$it") }
+    private fun belongs(host: String, site: Site) = site.domains.any { host == it || host.endsWith(".$it") }
+
+    private fun belongs(line: List<String>, site: Site) = belongs(line[0].trimStart('.'), site)
+
+    private fun signedIn(lines: List<List<String>>, site: Site) =
+        lines.any { belongs(it, site) && (site.proof == null || it[5] == site.proof) }
+
+    /** Whether there is a session for the site of a link. */
+    fun isOpen(url: String): Boolean {
+        val host = Uri.parse(url).host.orEmpty()
+        return SITES.any { it.name in open && belongs(host, it) }
+    }
+
+    /** Google distrusts a web view that hides what it is; other sites reject the ones that say it. */
+    fun hidesWebView(site: Site) = site !== YOUTUBE
 
     private fun write(lines: List<List<String>>) {
         val file = Settings.cookiesFile
@@ -63,11 +84,11 @@ object Sessions {
     private fun refresh() {
         val lines = lines()
         open.clear()
-        open.addAll(SITES.filter { site -> lines.any { belongs(it, site) } }.map { it.name })
+        open.addAll(SITES.filter { signedIn(lines, it) }.map { it.name })
         Settings.refreshCookies()
     }
 
-    /** Take the cookies of the web view; false when the site did not leave any. */
+    /** Take the cookies of the web view; false when the user has not signed in. */
     fun save(site: Site): Boolean {
         val expires = (System.currentTimeMillis() / 1000 + 365L * 24 * 3600).toString()
         val found = site.domains.flatMap { domain ->
@@ -77,8 +98,10 @@ object Sessions {
                 listOf(".$domain", "TRUE", "/", "TRUE", expires, it.substringBefore('='), it.substringAfter('='))
             }
         }
-        if (found.isEmpty()) return false
+        if (!signedIn(found, site)) return false
         write(lines().filterNot { belongs(it, site) } + found)
+        // YouTube renews the session of an open page and that would cancel the copy.
+        CookieManager.getInstance().removeAllCookies(null)
         return true
     }
 
@@ -101,12 +124,13 @@ object Sessions {
 
 /** Page of a site where the user signs in; the app only keeps the resulting cookies. */
 class SessionActivity : ComponentActivity() {
+    private lateinit var site: Sessions.Site
     private var web: WebView? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val site = Sessions.SITES.firstOrNull { it.name == intent.getStringExtra(SITE) } ?: return finish()
+        site = Sessions.SITES.firstOrNull { it.name == intent.getStringExtra(SITE) } ?: return finish()
         setContent {
             EditionTheme(edition(Settings.edition)) {
                 val edition = LocalEdition.current
@@ -133,7 +157,7 @@ class SessionActivity : ComponentActivity() {
     private fun createWeb(context: Context) = WebView(context).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.userAgentString = settings.userAgentString.replace("; wv", "") // some sites reject web views
+        if (Sessions.hidesWebView(site)) settings.userAgentString = settings.userAgentString.replace("; wv", "")
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         webViewClient = object : WebViewClient() {
             // Links to open other apps are ignored.

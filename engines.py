@@ -22,12 +22,14 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 import requests
 import yt_dlp
 
+import core
 from core import (
     DownloadCancelledError,
     ProgressCallback,
     _YDLLogger,
     detect_ffmpeg,
     detect_js_runtimes,
+    is_youtube,
     light_first,
 )
 from media import (
@@ -39,6 +41,7 @@ from media import (
     ProbeResult,
     classify_kind,
     clean_message,
+    is_bot_check,
 )
 
 USER_AGENT = (
@@ -199,6 +202,13 @@ def ytdl_result(info: dict[str, Any]) -> ProbeResult:
 def probe_ytdl(url: str, cookies: CookieSource, allow_playlist: bool) -> ProbeResult:
     if light_first(url):
         result = _probe_ytdl(url, CookieSource(), allow_playlist, {})
+        if is_bot_check(result.error):
+            # YouTube rejects networks, and IPv4 is a different one for it than IPv6.
+            usual = core.youtube_address
+            core.youtube_address = None if usual else "0.0.0.0"
+            result = _probe_ytdl(url, CookieSource(), allow_playlist, {})
+            if not result.items:
+                core.youtube_address = usual
         if result.items:
             return result
     return _probe_ytdl(url, cookies, allow_playlist, detect_js_runtimes())
@@ -218,6 +228,7 @@ def _probe_ytdl(
         "no_color": True,
         "logger": _YDLLogger(None),
         "js_runtimes": runtimes,
+        "source_address": core.youtube_address if is_youtube(url) else None,
     }
     try:
         text = cookies.read_text()

@@ -81,15 +81,20 @@ object Engine {
         throw EngineError("El motor de descarga no pudo iniciar: ${error.cause?.message}")
     }
 
+    /** The app has its own words for the errors that a session solves. */
+    private fun failure(data: JSONObject, url: String): EngineError {
+        if (!data.optBoolean("login")) return EngineError(data.getString("error"))
+        val text = when {
+            Sessions.isOpen(url) -> "Tu sesión caducó o no tiene acceso a esto. Ciérrala y ábrela otra vez en Ajustes › Sesiones."
+            data.optBoolean("blocked") -> "YouTube bloqueó esta red. Cambia de Wi‑Fi a datos o inicia sesión en Ajustes › Sesiones."
+            else -> "El sitio pide una sesión para ver esto. Ábrela en Ajustes › Sesiones."
+        }
+        return EngineError(text, true)
+    }
+
     fun analyze(url: String, cookies: String, playlist: Boolean): Analysis {
         val data = JSONObject(bridge().callAttr("analyze", url, cookies, playlist).toString())
-        if (data.has("error")) {
-            val login = data.optBoolean("login")
-            throw EngineError(
-                if (login) "El sitio pide una sesión para ver esto. Ábrela en Ajustes › Sesiones."
-                else data.getString("error"), login,
-            )
-        }
+        if (data.has("error")) throw failure(data, url)
         return Analysis(
             data.getInt("id"), data.getString("url"), data.getString("site"), data.getString("title"),
             data.getBoolean("playlist"),
@@ -104,12 +109,13 @@ object Engine {
     }
 
     fun download(
-        job: Int, analysis: Int, choice: String, folder: String, options: JSONObject, listener: ProgressListener,
+        job: Int, analysis: Analysis, choice: String, folder: String, options: JSONObject, listener: ProgressListener,
     ): Outcome {
         val data = JSONObject(
-            bridge().callAttr("download", job, analysis, choice, folder, options.toString(), listener).toString()
+            bridge().callAttr("download", job, analysis.id, choice, folder, options.toString(), listener).toString()
         )
         val files = data.getJSONArray("files")
+        if (files.length() == 0 && data.optBoolean("login")) throw failure(data, analysis.url)
         return Outcome(
             List(files.length()) { files.getString(it) }, data.optString("error"), data.optBoolean("cancelled"),
         )

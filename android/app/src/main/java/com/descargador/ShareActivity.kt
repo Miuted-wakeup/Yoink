@@ -158,7 +158,7 @@ class ShareActivity : ComponentActivity() {
             Column {
                 Label(title, size = 18, strong = true, lines = 2)
                 if (line.isNotEmpty()) Label(line, Modifier.padding(top = 4.u), 14.5f, edition.muted)
-                Label(state, Modifier.padding(top = 6.u), 15, colour, strong = true, lines = 3)
+                Label(state, Modifier.padding(top = 6.u), 15, colour, strong = true, lines = 4)
             }
         }
     }
@@ -203,13 +203,19 @@ class ShareActivity : ComponentActivity() {
                     }
                 }
                 Phase.FAILED -> {
-                    PlateButton("Cerrar", Modifier.weight(1f).fillMaxHeight(), onClick = leave)
-                    PlateButton(if (job.needsLogin) "Abrir ajustes" else "Reintentar", Modifier.weight(1f).fillMaxHeight(), true, 17) {
-                        if (job.needsLogin) {
+                    val retry: () -> Unit = {
+                        this@ShareActivity.job = Downloads.add(this@ShareActivity, Job(job.url, job.preset, job.analysis, job.shared))
+                    }
+                    if (job.needsLogin) {
+                        PlateButton("Reintentar", Modifier.weight(1f).fillMaxHeight(), onClick = retry)
+                        PlateButton("Abrir ajustes", Modifier.weight(1f).fillMaxHeight(), true, 17) {
                             Overlays.current = Overlay.SETTINGS
                             startActivity(Intent(this@ShareActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             finish()
-                        } else this@ShareActivity.job = Downloads.add(this@ShareActivity, Job(job.url, job.preset, job.analysis, job.shared))
+                        }
+                    } else {
+                        PlateButton("Cerrar", Modifier.weight(1f).fillMaxHeight(), onClick = leave)
+                        PlateButton("Reintentar", Modifier.weight(1f).fillMaxHeight(), true, 17, onClick = retry)
                     }
                 }
                 else -> {

@@ -123,8 +123,9 @@ fun SettingsPanel() = Drawer("Ajustes") {
         Spacer(Modifier.height(12.u))
         Section("Sesiones")
         Label(
-            "Solo para contenido que pide una cuenta. La sesión se guarda en este celular y se envía únicamente a su sitio.",
-            Modifier.padding(vertical = 6.u), 14, edition.muted, lines = 3,
+            "Solo para contenido que pide una cuenta. La sesión se guarda en este celular y se envía únicamente a su sitio. " +
+                "En YouTube conviene una cuenta secundaria: Google puede suspender las que descargan mucho.",
+            Modifier.padding(vertical = 6.u), 14, edition.muted, lines = 6,
         )
         Sessions.SITES.forEach { site ->
             val open = site.name in Sessions.open
