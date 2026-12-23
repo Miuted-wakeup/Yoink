@@ -23,3 +23,10 @@ dist/
 
 # Credentials
 cookies*.txt
+
+# Signing keys
+*.jks
+*.keystore
+
+# Local design previews
+preview/
