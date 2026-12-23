@@ -47,6 +47,7 @@ class DownloadOptions:
     playlist_items: str | None = None
     cookies_text: str | None = None
     cookies_from_browser: str | None = None
+    format_sort: tuple[str, ...] = ()
 
 
 @dataclass
@@ -101,6 +102,9 @@ def detect_js_runtimes() -> dict[str, dict[str, str | None]]:
     node_path = shutil.which("node")
     if node_path:
         runtimes["node"] = {"path": None}
+    quickjs_path = shutil.which("qjs")  # the only one available on Android
+    if quickjs_path:
+        runtimes["quickjs"] = {"path": quickjs_path}
     return runtimes
 
 
@@ -197,6 +201,8 @@ def build_ydl_opts(
         ydl_opts["js_runtimes"] = js_runtimes
     if options.playlist_items:
         ydl_opts["playlist_items"] = options.playlist_items
+    if options.format_sort:
+        ydl_opts["format_sort"] = list(options.format_sort)
     _apply_cookies(ydl_opts, options.cookies_text, options.cookies_from_browser)
 
     if progress_hooks:

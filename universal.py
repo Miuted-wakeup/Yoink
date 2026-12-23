@@ -57,6 +57,7 @@ class UniversalOptions:
     subtitle_langs: str = "es,en"
     filename_template: str = DEFAULT_TEMPLATE
     cookies: CookieSource = CookieSource()
+    format_sort: tuple[str, ...] = ()  # preference between formats of the same choice
 
 
 def normalize_url(url: str) -> str:
@@ -253,6 +254,7 @@ class _Job:
             playlist_items=playlist_items,
             cookies_text=options.cookies.read_text(),
             cookies_from_browser="firefox" if options.cookies.kind == "firefox" else None,
+            format_sort=options.format_sort,
         )
         result = download_media(
             ytdl_options, progress_cb=self.progress, log_cb=self.log, cancel_event=self.cancel_event
