@@ -118,7 +118,9 @@ class YTDownloaderApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Descargador universal")
-        self.root.geometry("760x720")
+        # Taller screens get more room for the options list.
+        height = max(720, min(900, self.root.winfo_screenheight() - 120))
+        self.root.geometry(f"760x{height}")
         self.root.minsize(640, 660)
         self.root.configure(bg=self.BG)
 
@@ -684,6 +686,8 @@ class YTDownloaderApp:
         elif not active and self._progress_indeterminate:
             self.progress_bar.stop()
             self.progress_bar.configure(mode="determinate")
+            # The animation moves the shared variable; do not leave a stale value.
+            self.progress_var.set(0.0)
             self._progress_indeterminate = False
 
     # --- Analysis ---------------------------------------------------------
