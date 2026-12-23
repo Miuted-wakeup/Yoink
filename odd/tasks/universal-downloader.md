@@ -63,13 +63,19 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 
 - Unit tests: 66 pass.
 - Real downloads validated with ffprobe: YouTube (video, MP3), X photo, TikTok photo post (17 files), Pinterest (photo, video), Imgur, Facebook photo, Instagram video, Tenor GIF, direct GIF. A YouTube playlist was listed, not downloaded.
+- Videos from X: 3 of 3, including a mixed photo and video post. TikTok videos: 2 of 4; the other two are reported by TikTok as blocked for this IP address.
 - GUI driven with real links: 3 of 3 downloads, no Tk errors, no overwrites.
 - Login-protected links (Instagram photo, Reddit) show a clear explanation.
 
 ## Not verified
 
 - Cookies (file or Firefox): the user's session was not used.
-- Playlist download, and mixed photo and video carousels, with real links.
+- Playlist download with real links.
+- Facebook videos: the only link tried failed (`Cannot parse data` in yt-dlp).
+
+## Decision
+
+- `curl_cffi` was tried in an isolated environment and not added: it offers higher TikTok resolutions (1024 instead of 960 px high), but works by imitating a browser fingerprint to get past bot detection.
 
 ## Next step
 
