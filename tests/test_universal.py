@@ -150,7 +150,7 @@ class YtdlTests(TempDirTest):
         self.assertEqual(Path(result.filepath).name, "Clip.mp4")
         self.assertEqual((opts.video_quality, opts.media_format, opts.download_subtitles),
                          ("1920", "mkv", True))
-        self.assertIn("height<=1920", core.build_ydl_opts(opts)["format"])
+        self.assertIn("[height<=1920]", core.build_ydl_opts(opts)["format"])
         self.assertEqual(self.names(), ["Clip.es.vtt", "Clip.mp4"])
 
     def test_dotted_titles_are_not_mistaken_for_partial_streams(self):

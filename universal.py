@@ -104,7 +104,12 @@ def analyze_url(
 
     analysis = merge_probes(ytdl, gallery, opengraph, url=url)
     if log_cb and analysis.truncated:
-        log_cb("warning", f"La lista es muy larga: solo se muestran {analysis.count} elementos.")
+        log_cb(
+            "warning",
+            "La lista es muy larga y se descargará completa; revisa el espacio disponible."
+            if analysis.is_playlist
+            else f"La galería es muy larga: solo se incluyen los primeros {analysis.count} archivos.",
+        )
     return analysis
 
 
@@ -150,7 +155,7 @@ def move_unique(source: Path, folder: Path, name: str | None = None) -> Path:
 
 
 def _new_folder(parent: Path, name: str) -> Path:
-    base = safe_name(name, 80).replace(".", "_")
+    base = safe_name(name, 60).replace(".", "_")
     number = 1
     while True:
         folder = parent / _numbered(base, "", number)
@@ -276,7 +281,7 @@ class _Job:
         # Only gallery files are numbered; other sources offer forms of one content.
         if len(self.analysis.items) == 1 or self.analysis.engine != "gallery":
             return safe_name(item.title or self.analysis.title, 100).replace(".", "_")
-        base = safe_name(self.analysis.title, 90).replace(".", "_")
+        base = safe_name(self.analysis.title, 50).replace(".", "_")
         return f"{base} - {index + 1:02d}"
 
     def fetch_item(self, index: int, folder: Path) -> None:

@@ -265,9 +265,13 @@ def _single_choices(item: MediaItem, index: int = 0) -> list[DownloadChoice]:
     return _video_choices(item, index)
 
 
-def _playlist_choices(items: Sequence[MediaItem], count: int) -> list[DownloadChoice]:
+def _playlist_choices(
+    items: Sequence[MediaItem], count: int, truncated: bool = False
+) -> list[DownloadChoice]:
     every = tuple(range(len(items)))
-    total = f"{count} elementos"
+    # A truncated listing without a declared total only gives a lower bound.
+    at_least = truncated and count <= len(items)
+    total = f"{count} elementos o más" if at_least else f"{count} elementos"
     choices = [
         DownloadChoice(
             f"all-{quality}",
@@ -360,12 +364,13 @@ def build_choices(
     is_playlist: bool = False,
     count: int = 0,
     alternatives: bool = False,
+    truncated: bool = False,
 ) -> list[DownloadChoice]:
     """Build the download options for the items; the first one is the recommended."""
     if not items:
         return []
     if is_playlist:
-        choices = _playlist_choices(items, count or len(items))
+        choices = _playlist_choices(items, count or len(items), truncated)
     elif len(items) == 1:
         choices = _single_choices(items[0])
     elif alternatives:
@@ -495,7 +500,13 @@ def merge_probes(
         title=title,
         engine=chosen.source,
         items=items,
-        choices=build_choices(items, is_playlist=playlist, count=count, alternatives=alternatives),
+        choices=build_choices(
+            items,
+            is_playlist=playlist,
+            count=count,
+            alternatives=alternatives,
+            truncated=chosen.truncated,
+        ),
         truncated=chosen.truncated,
         is_playlist=playlist,
         count=count,

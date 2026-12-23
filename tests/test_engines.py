@@ -1,3 +1,4 @@
+import copy
 import shutil
 import subprocess
 import tempfile
@@ -6,14 +7,18 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import yt_dlp
+
+import core
 import engines
-from core import DownloadCancelledError
-from media import MediaItem, MediaKind
+from core import DownloadCancelledError, DownloadOptions
+from media import MediaItem, MediaKind, merge_probes
 
 ROUTES = {
     "/photo.jpg": ("image/jpeg", b"\xff\xd8photo"),
     "/mislabeled.jpg": ("image/png", b"\x89PNGdata"),
     "/noext": ("image/gif", b"GIF89a"),
+    "/sound.mp3": ("audio/mpeg", b"\x00\x00\x00\x18ftypM4A \x00\x00\x02\x00"),
     "/page": ("text/html", b"<html>login</html>"),
     "/post": (
         "text/html; charset=utf-8",
@@ -23,6 +28,14 @@ ROUTES = {
         b'<meta property="og:video" content="https://x.test/embed"></head></html>',
     ),
 }
+
+
+# Imgur: the good MP4 declares no height; the only declared height is a heavy GIF.
+IMGUR_FORMATS = [
+    {"format_id": "gif", "ext": "gif", "height": 390, "acodec": "none", "preference": -10,
+     "url": "https://x.test/a.gif"},
+    {"format_id": "mp4", "ext": "mp4", "url": "https://x.test/a.mp4"},
+]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -73,6 +86,11 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(wrong.suffix, ".png")
         missing = engines.download_file(self.item("/noext"), self.folder, stem="other")
         self.assertEqual(missing.name, "other.gif")
+
+    def test_extension_follows_the_bytes_when_the_server_mislabels_them(self):
+        # TikTok serves AAC in an M4A container as "audio/mpeg" with an .mp3 name.
+        item = MediaItem(MediaKind.AUDIO, url=self.base + "/sound.mp3", ext="mp3")
+        self.assertEqual(engines.download_file(item, self.folder).suffix, ".m4a")
 
     def test_fallback_is_used_when_the_main_url_fails(self):
         item = self.item("/gone.jpg", fallback=[self.base + "/photo.jpg"])
@@ -133,12 +151,37 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual((item.heights, item.widths, item.has_audio),
                          ({720: 1100}, {720: 1280}, True))
 
+    def test_heights_ignore_gif_renditions(self):
+        result = engines.ytdl_result({"title": "T", "extractor": "imgur", "formats": IMGUR_FORMATS})
+        self.assertEqual(result.items[0].heights, {})
+
+    def test_formats_without_height_can_be_selected(self):
+        info = {"id": "x", "title": "T", "extractor": "imgur", "extractor_key": "Imgur",
+                "webpage_url": "https://imgur.com/x", "formats": IMGUR_FORMATS}
+        for quality in ("best", "720"):
+            for fallback in (False, True):
+                options = DownloadOptions(urls=[], output_dir=Path("."), video_quality=quality)
+                selector = core.build_ydl_opts(options, fallback=fallback)["format"]
+                with self.subTest(selector=selector):
+                    with yt_dlp.YoutubeDL({"quiet": True, "format": selector}) as ydl:
+                        chosen = ydl.process_video_result(copy.deepcopy(info), download=False)
+                    self.assertEqual(chosen["format_id"], "mp4")
+
     def test_ytdl_flat_entries_are_a_playlist(self):
         result = engines.ytdl_result(
             {"entries": [{"_type": "url", "title": "a"}, {"_type": "url", "title": "b"}]}
         )
         self.assertTrue(result.is_playlist)
         self.assertEqual(result.count, 2)
+
+    def test_long_playlists_report_their_real_size(self):
+        entries = [{"_type": "url", "title": str(n)} for n in range(engines.PLAYLIST_LIMIT)]
+        declared = merge_probes(
+            engines.ytdl_result({"entries": entries, "playlist_count": 950}), None, None
+        )
+        self.assertEqual(declared.recommended.detail, "950 elementos")
+        unknown = merge_probes(engines.ytdl_result({"entries": entries}), None, None)
+        self.assertEqual(unknown.recommended.detail, "200 elementos o más")
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")

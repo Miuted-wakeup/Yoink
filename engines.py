@@ -128,7 +128,7 @@ def ytdl_item(info: dict[str, Any], playlist_index: int | None = None) -> MediaI
     audio_size = max((s for s in audio_sizes if s), default=0)
     for fmt in formats:
         height = _number(fmt.get("height"))
-        if not height or fmt.get("vcodec") == "none" or fmt.get("ext") == "mhtml":
+        if not height or fmt.get("vcodec") == "none" or fmt.get("ext") in ("mhtml", "gif"):
             continue
         size = _format_bytes(fmt, duration)
         if size and fmt.get("acodec") == "none":
@@ -187,6 +187,9 @@ def ytdl_result(info: dict[str, Any]) -> ProbeResult:
                 if item:
                     result.items.append(item)
     result.count = len(result.items)
+    if result.is_playlist:
+        # Only the first entries are listed, but the whole playlist is downloaded.
+        result.count = max(result.count, _number(info.get("playlist_count")) or 0)
     if not result.items:
         result.error = "yt-dlp: no media found"
     return result
@@ -478,13 +481,38 @@ CONTENT_TYPE_EXTENSIONS = {
 _SAME_CONTAINER = ({"jpg", "jpeg"}, {"mp4", "m4v", "m4a"}, {"ogg", "opus"})
 
 
-def _fixed_extension(current: str, content_type: str) -> str:
-    actual = CONTENT_TYPE_EXTENSIONS.get(content_type.split(";")[0].strip().lower())
+def _fixed_extension(current: str, content_type: str, sniffed: str | None = None) -> str:
+    actual = sniffed or CONTENT_TYPE_EXTENSIONS.get(content_type.split(";")[0].strip().lower())
     if not actual or actual == current:
         return current or "bin"
     if any(actual in group and current in group for group in _SAME_CONTAINER):
         return current
     return actual
+
+
+def _sniffed_extension(path: Path, kind: MediaKind) -> str | None:
+    """Identify common containers by their first bytes; some servers mislabel files."""
+    with open(path, "rb") as handle:
+        head = handle.read(16)
+    if head.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    if head[4:8] == b"ftyp":
+        brand = head[8:12]
+        if brand in (b"avif", b"avis"):
+            return "avif"
+        if brand == b"qt  ":
+            return "mov"
+        if brand in (b"M4A ", b"M4B "):
+            return "m4a"
+        if brand[:3] in (b"iso", b"mp4", b"avc", b"dby", b"M4V"):
+            return "m4a" if kind is MediaKind.AUDIO else "mp4"
+    return None
 
 
 def _fetch(
@@ -559,7 +587,9 @@ def download_file(
             error = str(exc)
         else:
             current = url_extension(url) if url != item.url else item.ext or url_extension(url)
-            target = part.with_name(f"{stem}.{_fixed_extension(current, content_type)}")
+            actual = _sniffed_extension(part, item.kind)
+            extension = _fixed_extension(current, content_type, actual)
+            target = part.with_name(f"{stem}.{extension}")
             os.replace(part, target)
             return target
         part.unlink(missing_ok=True)

@@ -235,10 +235,11 @@ def build_ydl_opts(
             # Vertical videos have heights such as 1920 or 640.
             if not (quality.isascii() and quality.isdigit() and int(quality) > 0):
                 raise ValueError(f"Calidad de video no soportada: {options.video_quality}")
+            # "<=?" also accepts formats that do not declare a height (e.g. Imgur MP4).
             ydl_opts["format"] = (
-                f"best[height<={quality}]"
+                f"best[height<=?{quality}]"
                 if fallback
-                else f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]"
+                else f"bestvideo[height<={quality}]+bestaudio/best[height<=?{quality}]"
             )
 
         if not fallback:

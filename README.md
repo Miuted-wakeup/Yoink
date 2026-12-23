@@ -15,7 +15,7 @@ Pensado para publicaciones de YouTube, X (Twitter), Instagram, Pinterest, TikTok
 
 - Las fotos de Instagram, Reddit y cualquier contenido privado o restringido necesitan **tu propia sesión** (ver «Sesión y cookies»). No se evaden inicios de sesión ni protecciones DRM.
 - Los sitios cambian con frecuencia. Si un link deja de funcionar, actualiza los extractores: `.\.venv\Scripts\python.exe -m pip install -U yt-dlp gallery-dl` y recompila.
-- Las listas y galerías muy largas se recortan (100 archivos en galerías, 200 elementos en playlists).
+- Las galerías muy largas se recortan a los primeros 100 archivos. Las playlists se descargan completas.
 - Descarga únicamente contenido sobre el que tengas derechos o permiso.
 
 ## Sesión y cookies
