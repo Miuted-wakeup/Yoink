@@ -1,0 +1,191 @@
+package com.descargador
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+
+enum class Phase(val active: Boolean = true) {
+    WAITING, ANALYZING, DOWNLOADING, CONVERTING, SAVING, DONE(false), FAILED(false), CANCELLED(false)
+}
+
+/** File already in the gallery. */
+data class SavedFile(val uri: Uri, val name: String, val mime: String, val size: Long)
+
+/** One download. [preset] says what to take from the link, see [Analysis.pick]. */
+class Job(val url: String, val preset: String, analysis: Analysis? = null, val shared: Uri? = null) {
+    val id = numbers.incrementAndGet()
+    var analysis by mutableStateOf(analysis)
+    var choice by mutableStateOf<Choice?>(null)
+    var phase by mutableStateOf(Phase.WAITING)
+    var percent by mutableFloatStateOf(-1f)
+    var detail by mutableStateOf("")
+    var error by mutableStateOf("")
+    var needsLogin by mutableStateOf(false)
+    var files by mutableStateOf<List<SavedFile>>(emptyList())
+
+    val title get() = analysis?.title ?: url.substringAfter("://").removePrefix("www.").ifEmpty { "Archivo compartido" }
+
+    val status
+        get() = when (phase) {
+            Phase.WAITING -> "En cola"
+            Phase.ANALYZING -> "Buscando el contenido…"
+            Phase.DOWNLOADING -> detail.ifEmpty { "Descargando…" }
+            Phase.CONVERTING -> "Preparando el archivo…"
+            Phase.SAVING -> "Guardando en tu galería…"
+            Phase.DONE -> if (error.isEmpty()) "Listo: ya está en tu galería" else error
+            Phase.FAILED -> error
+            Phase.CANCELLED -> "Cancelada"
+        }
+
+    private companion object {
+        val numbers = AtomicInteger()
+    }
+}
+
+/** What the app is doing now; shared by the screens, the share sheet and the service. */
+object Downloads {
+    val jobs = mutableStateListOf<Job>()
+    val active get() = jobs.filter { it.phase.active }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val listeners = mutableListOf<(Job) -> Unit>()
+
+    fun find(id: Int) = jobs.firstOrNull { it.id == id }
+
+    fun add(context: Context, job: Job): Job {
+        jobs.add(job)
+        while (jobs.size > 30 && !jobs.first().phase.active) jobs.removeAt(0)
+        DownloadService.start(context, job.id)
+        return job
+    }
+
+    fun cancel(job: Job) {
+        if (!job.phase.active) return
+        job.phase = Phase.CANCELLED
+        thread { Engine.cancel(job.id) }
+    }
+
+    /** Runs [action] on the main thread every time a job ends. */
+    fun onFinished(action: (Job) -> Unit) = listeners.add(action)
+
+    fun finished(job: Job) = main.post { listeners.forEach { it(job) } }
+}
+
+/** Link of the main screen and the options found for it. */
+object Finder {
+    var link by mutableStateOf("")
+    var analysis by mutableStateOf<Analysis?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var message by mutableStateOf("")
+        private set
+    val chosen = mutableStateListOf<String>()
+
+    private val main = Handler(Looper.getMainLooper())
+    private var turn = 0
+
+    fun search(text: String, whenReady: (Analysis?) -> Unit = {}) {
+        val url = findLinks(text).firstOrNull() ?: text.trim()
+        if (url.isEmpty()) return
+        val current = ++turn
+        link = url
+        analysis = null
+        message = ""
+        busy = true
+        thread(name = "analysis") {
+            val result = runCatching { Engine.analyze(url, Settings.cookies, Settings.playlist) }
+            main.post {
+                if (current != turn) return@post
+                busy = false
+                analysis = result.getOrNull()
+                message = result.exceptionOrNull()?.message.orEmpty()
+                chosen.clear()
+                analysis?.let { chosen.add(it.recommended.id) }
+                whenReady(analysis)
+            }
+        }
+    }
+
+    fun stop() {
+        turn++
+        busy = false
+    }
+
+    fun clear() {
+        stop()
+        link = ""
+        analysis = null
+        message = ""
+        chosen.clear()
+    }
+
+    fun toggle(choice: Choice) {
+        if (!chosen.remove(choice.id)) chosen.add(choice.id)
+    }
+
+    /** Queue the marked options. */
+    fun download(context: Context) {
+        val found = analysis ?: return
+        found.choices.filter { it.id in chosen }.forEach {
+            Downloads.add(context, Job(found.url, it.id, found))
+        }
+    }
+}
+
+private val LINK = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+
+/** Links inside a text; apps usually share them with a sentence around. */
+fun findLinks(text: String): List<String> =
+    LINK.findAll(text).map { it.value.trimEnd('.', ',', ';', ')', ']', '"', '\'', '»', '>') }.distinct().toList()
+
+/** Finished downloads, newest first. */
+object History {
+    data class Entry(val title: String, val uri: String, val mime: String, val size: Long, val time: Long)
+
+    val entries = mutableStateListOf<Entry>()
+    private lateinit var file: File
+
+    fun load(context: Context) {
+        file = File(context.filesDir, "history.json")
+        entries.clear()
+        runCatching {
+            JSONArray(file.readText()).objects().mapTo(entries) {
+                Entry(it.getString("title"), it.getString("uri"), it.getString("mime"), it.getLong("size"), it.getLong("time"))
+            }
+        }
+    }
+
+    fun add(saved: List<SavedFile>) {
+        entries.addAll(0, saved.map { Entry(it.name, it.uri.toString(), it.mime, it.size, System.currentTimeMillis()) })
+        while (entries.size > 200) entries.removeAt(entries.lastIndex)
+        save()
+    }
+
+    fun remove(uri: String) {
+        entries.removeAll { it.uri == uri }
+        save()
+    }
+
+    private fun save() {
+        val data = JSONArray()
+        entries.toList().forEach {
+            data.put(
+                JSONObject().put("title", it.title).put("uri", it.uri).put("mime", it.mime)
+                    .put("size", it.size).put("time", it.time)
+            )
+        }
+        runCatching { file.writeText(data.toString()) }
+    }
+}

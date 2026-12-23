@@ -1,0 +1,133 @@
+package com.descargador
+
+import android.content.Context
+import com.chaquo.python.PyObject
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+data class Choice(
+    val id: String, val kind: String, val label: String, val detail: String,
+    val target: String, val recommended: Boolean, val side: Int,
+)
+
+data class Analysis(
+    val id: Int, val url: String, val site: String, val title: String,
+    val playlist: Boolean, val choices: List<Choice>,
+) {
+    val recommended get() = choices.firstOrNull { it.recommended } ?: choices.first()
+
+    /** Highest video whose shorter side fits in [side]. */
+    fun upTo(side: Int): Choice? = choices.filter { it.side in 1..side }.maxByOrNull { it.side }
+
+    /** Choice for a shared link: "best", "mp3", "gif", "image", "720" or the id of a choice. */
+    fun pick(preset: String, limit: Int): Choice? = when (preset) {
+        "best" -> recommended.let { if (limit > 0 && it.side > limit) upTo(limit) ?: it else it }
+        "mp3" -> choices.firstOrNull { it.target == "mp3" }
+        "gif" -> choices.firstOrNull { it.kind == "gif" }
+        "image" -> choices.firstOrNull { it.kind == "image" }
+        "720" -> upTo(720)
+        else -> choices.firstOrNull { it.id == preset }
+    }
+}
+
+class EngineError(message: String, val login: Boolean = false) : Exception(message)
+
+class Outcome(val files: List<String>, val error: String, val cancelled: Boolean)
+
+/** Called from Python while a file is downloaded; unknown numbers are negative. */
+class ProgressListener(
+    private val report: (status: String, percent: Double, speed: Double, eta: Double, index: Int, total: Int) -> Unit,
+) {
+    fun onProgress(status: String, percent: Double, speed: Double, eta: Double, index: Int, total: Int) =
+        report(status, percent, speed, eta, index, total)
+}
+
+/** The Python engine of the desktop program. Every call blocks: never use it on the main thread. */
+object Engine {
+    private val started = AtomicBoolean()
+    private val boot = CompletableFuture<PyObject>()
+
+    @Volatile var version = ""
+        private set
+
+    fun start(context: Context) {
+        if (!started.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        thread(name = "engine") {
+            try {
+                if (!Python.isStarted()) Python.start(AndroidPlatform(app))
+                val bridge = Python.getInstance().getModule("bridge")
+                val versions = bridge.callAttr(
+                    "setup", app.filesDir.path, app.applicationInfo.nativeLibraryDir, app.cacheDir.path,
+                ).toString()
+                version = JSONObject(versions).optString("yt-dlp")
+                boot.complete(bridge)
+            } catch (error: Throwable) {
+                Journal.write(app, error)
+                boot.completeExceptionally(error)
+            }
+        }
+    }
+
+    private fun bridge(): PyObject = try {
+        boot.get()
+    } catch (error: ExecutionException) {
+        throw EngineError("El motor de descarga no pudo iniciar: ${error.cause?.message}")
+    }
+
+    fun analyze(url: String, cookies: String, playlist: Boolean): Analysis {
+        val data = JSONObject(bridge().callAttr("analyze", url, cookies, playlist).toString())
+        if (data.has("error")) {
+            val login = data.optBoolean("login")
+            throw EngineError(
+                if (login) "El sitio pide una sesión para ver esto. Ábrela en Ajustes › Sesiones."
+                else data.getString("error"), login,
+            )
+        }
+        return Analysis(
+            data.getInt("id"), data.getString("url"), data.getString("site"), data.getString("title"),
+            data.getBoolean("playlist"),
+            data.getJSONArray("choices").objects().map {
+                Choice(
+                    it.getString("id"), it.getString("kind"), it.getString("label"),
+                    it.getString("detail"), it.getString("target"), it.getBoolean("recommended"),
+                    it.getInt("side"),
+                )
+            },
+        )
+    }
+
+    fun download(
+        job: Int, analysis: Int, choice: String, folder: String, options: JSONObject, listener: ProgressListener,
+    ): Outcome {
+        val data = JSONObject(
+            bridge().callAttr("download", job, analysis, choice, folder, options.toString(), listener).toString()
+        )
+        val files = data.getJSONArray("files")
+        return Outcome(
+            List(files.length()) { files.getString(it) }, data.optString("error"), data.optBoolean("cancelled"),
+        )
+    }
+
+    fun cancel(job: Int) {
+        if (boot.isDone && !boot.isCompletedExceptionally) bridge().callAttr("cancel", job)
+    }
+
+    /** Message for the user after looking for newer extractors, and whether a restart is needed. */
+    fun update(): Pair<String, Boolean> {
+        val data = JSONObject(bridge().callAttr("update").toString())
+        return when {
+            data.has("error") -> data.getString("error") to false
+            data.getBoolean("changed") -> "Actualizado a ${data.getString("version")}." to true
+            else -> "Ya tienes la última versión (${data.getString("version")})." to false
+        }
+    }
+}
+
+fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }

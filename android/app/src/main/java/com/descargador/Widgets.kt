@@ -1,0 +1,365 @@
+package com.descargador
+
+import android.graphics.Typeface
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** The screens are laid out on a canvas 480 units wide, like the exported art. */
+val LocalUnit = staticCompositionLocalOf { 0.86.dp }
+
+val Number.u: Dp
+    @Composable @ReadOnlyComposable get() = LocalUnit.current * toFloat()
+
+val HEAD = FontFamily(Typeface.create("sans-serif-condensed", Typeface.BOLD))
+val MONO = FontFamily(Font(R.font.meslo))
+
+@Composable
+fun EditionTheme(edition: Edition, content: @Composable () -> Unit) {
+    val width = LocalConfiguration.current.screenWidthDp
+    CompositionLocalProvider(
+        LocalEdition provides edition, LocalUnit provides minOf(width / 480f, 1.2f).dp, content = content,
+    )
+}
+
+@Composable
+fun textStyle(size: Number, color: Color, strong: Boolean = false, head: Boolean = false, align: TextAlign = TextAlign.Start): TextStyle {
+    val edition = LocalEdition.current
+    val font = with(LocalDensity.current) { size.u.toSp() }
+    return TextStyle(
+        color = color, fontSize = font, lineHeight = font * 1.3f, textAlign = align,
+        fontFamily = if (edition.console) MONO else if (head) HEAD else FontFamily.Default,
+        fontWeight = if (strong && !edition.console) FontWeight.SemiBold else FontWeight.Normal,
+    )
+}
+
+@Composable
+fun Label(
+    text: String, modifier: Modifier = Modifier, size: Number = 16.5f, color: Color = LocalEdition.current.text,
+    strong: Boolean = false, head: Boolean = false, align: TextAlign = TextAlign.Start, lines: Int = 1,
+) = BasicText(text, modifier, textStyle(size, color, strong, head, align), maxLines = lines, overflow = TextOverflow.Ellipsis)
+
+// --- Surfaces ---
+
+@Composable
+fun Modifier.plate(fill: Color, line: Color?, weight: Float = 1.3f, shaded: Boolean = false): Modifier {
+    val key = LocalEdition.current.key
+    val unit = LocalUnit.current
+    return drawWithCache {
+        val u = unit.toPx()
+        val path = silhouette(key, size, u, u * .5f)
+        val inner = if (key == "rias" && shaded) silhouette(key, size, u, 4.5f * u) else null
+        val shade = Brush.verticalGradient(listOf(Color.Transparent, mix(fill, Color.Black, .75f).copy(alpha = .4f)))
+        onDrawBehind {
+            drawPath(path, fill)
+            if (shaded) drawPath(path, shade)
+            if (line != null) drawPath(path, line, style = Stroke(weight * u, join = StrokeJoin.Round))
+            if (inner != null) drawPath(inner, mix(fill, Color.White, .34f), style = Stroke(.9f * u))
+        }
+    }
+}
+
+/** Band behind a chosen option. */
+@Composable
+fun Modifier.highlight(): Modifier {
+    val edition = LocalEdition.current
+    val u = LocalUnit.current
+    if (edition.key != "rias") {
+        return plate(mix(edition.sheet, edition.accent, if (edition.key == "rebecca") .6f else .3f), mix(edition.sheet, edition.accent, .75f))
+    }
+    return drawBehind {
+        val fade = Brush.horizontalGradient(listOf(edition.accent.copy(alpha = .67f), edition.accent.copy(alpha = .08f)))
+        val edge = Brush.horizontalGradient(listOf(Color(0xAAFF8F94), Color(0x14FF8F94)))
+        val thin = u.toPx()
+        drawRect(fade)
+        drawRect(edge, size = Size(size.width, thin))
+        drawRect(edge, Offset(0f, size.height - thin), Size(size.width, thin))
+        drawRect(Color(0xFFFF5A68), size = Size(3 * thin, size.height))
+    }
+}
+
+@Composable
+fun PlateButton(label: String, modifier: Modifier, main: Boolean = false, size: Number = 16, enabled: Boolean = true, onClick: () -> Unit) {
+    val edition = LocalEdition.current
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val base = if (main || edition.console) edition.accent else edition.button
+    val quiet = if (enabled) base else mix(base, edition.sheet, .6f)
+    val fill = if (pressed) mix(quiet, if (edition.light && !main) Color.Black else Color.White, .18f) else quiet
+    val ink = if (main || edition.console) edition.onAccent else edition.text
+    Box(
+        modifier.plate(fill, if (main) mix(edition.accent, edition.text, .25f) else edition.line, shaded = main && !edition.console)
+            .clickable(source, null, enabled, role = Role.Button, onClick = onClick),
+        Alignment.Center,
+    ) {
+        Label(label, Modifier.padding(horizontal = 6.u), size, if (enabled) ink else ink.copy(alpha = .5f), strong = main, align = TextAlign.Center)
+    }
+}
+
+/** Section title followed by the line of the edition. */
+@Composable
+fun Section(title: String, modifier: Modifier = Modifier) {
+    val edition = LocalEdition.current
+    Row(modifier.fillMaxWidth().height(22.u), verticalAlignment = Alignment.CenterVertically) {
+        Label(if (edition.console) "// ${title.lowercase()}" else title, size = 15, color = edition.link, head = true)
+        Spacer(Modifier.width(12.u))
+        if (edition.console) Box(Modifier.weight(1f).height(1.dp).background(edition.line))
+        else Art(
+            "divider_${edition.key}.webp", Modifier.weight(1f).height(14.u), ContentScale.FillHeight,
+            if (edition.key == "rias" || edition.key == "maka") Alignment.CenterStart else Alignment.CenterEnd,
+        )
+    }
+}
+
+/** Option with the mark of the edition: crown, spray cross, chip, soul or drop. */
+@Composable
+fun OptionRow(label: String, detail: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val edition = LocalEdition.current
+    Row(
+        modifier.fillMaxWidth().height(45.u).padding(vertical = 2.u)
+            .then(if (on) Modifier.highlight() else Modifier)
+            .clickable(remember { MutableInteractionSource() }, null, role = Role.Checkbox, onClick = onClick)
+            .padding(horizontal = 12.u),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (edition.console) Label(if (on) "[x]" else "[ ]", color = edition.warning)
+        else Art("mark_${edition.key}_${if (on) "on" else "off"}.webp", Modifier.size(20.u))
+        Spacer(Modifier.width(12.u))
+        Label(label, Modifier.weight(1f), strong = on)
+        Spacer(Modifier.width(8.u))
+        Label(detail, size = 13.5f, color = if (on) edition.text else edition.muted)
+    }
+}
+
+// --- Progress ---
+
+private val CONSOLE_BAR = listOf(Color(0xFFF2E800), Color(0xFFF4F1E4), Color(0xFFFF8A1F))
+
+/** Text bar of the console: [■■■■■-----]. */
+fun consoleBar(percent: Float, cells: Int, muted: Color): AnnotatedString = buildAnnotatedString {
+    val filled = (cells * percent.coerceIn(0f, 100f) / 100).roundToInt()
+    append("[")
+    repeat(cells) { cell ->
+        val colour = if (cell >= filled) muted else CONSOLE_BAR[if (cell < cells / 2) 0 else if (cell < cells * 8 / 10) 1 else 2]
+        withStyle(SpanStyle(colour)) { append(if (cell < filled) "■" else "-") }
+    }
+    append("]")
+}
+
+/** Bar of a download; a block goes back and forth while the total is unknown. */
+@Composable
+fun Progress(percent: Float, modifier: Modifier = Modifier) {
+    val edition = LocalEdition.current
+    val unit = LocalUnit.current
+    val sweep = rememberInfiniteTransition(label = "sweep").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Reverse), label = "sweep",
+    )
+    if (edition.console) {
+        val cells = 30
+        val text = if (percent >= 0) consoleBar(percent, cells, edition.muted) else buildAnnotatedString {
+            val start = (sweep.value * (cells - 5)).roundToInt()
+            append("[")
+            withStyle(SpanStyle(edition.muted)) { append("-".repeat(start)) }
+            withStyle(SpanStyle(CONSOLE_BAR[0])) { append("■■■■■") }
+            withStyle(SpanStyle(edition.muted)) { append("-".repeat(cells - 5 - start)) }
+            append("]")
+        }
+        BasicText(text, modifier, textStyle(14, edition.text), maxLines = 1)
+        return
+    }
+    Box(modifier.fillMaxWidth().height(15.u).plate(edition.field, edition.line).drawWithCache {
+        val u = unit.toPx()
+        val path = silhouette(edition.key, size, u, u * .5f)
+        onDrawBehind {
+            val block = size.width * .24f
+            val start = if (percent >= 0) 0f else sweep.value * (size.width - block)
+            val end = if (percent >= 0) size.width * percent.coerceIn(0f, 100f) / 100 else start + block
+            clipRect(start, 0f, end, size.height) {
+                drawPath(path, edition.accent)
+                if (edition.key == "rebecca" || edition.key == "maka") drawPath(path, INK, style = Stroke(1.3f * u))
+            }
+        }
+    })
+}
+
+// --- Scenery ---
+
+fun Modifier.scanlines(unit: Dp) = drawBehind {
+    val step = 3 * unit.toPx()
+    var y = 0f
+    while (y < size.height) {
+        drawRect(Color.Black.copy(alpha = .22f), Offset(0f, y), Size(size.width, step / 3))
+        y += step
+    }
+}
+
+/** Panel of the edition from [top] down to the bottom; its border and objects rise above. */
+@Composable
+fun BoxScope.Panel(top: Dp) {
+    val edition = LocalEdition.current
+    if (edition.console) {
+        val unit = LocalUnit.current
+        Box(Modifier.fillMaxSize().padding(top = top).background(edition.sheet).scanlines(unit)) {
+            Box(Modifier.fillMaxWidth().height(2.u).background(Color(0xFF2F74C8)))
+        }
+        return
+    }
+    Art(
+        "panel_${edition.key}.webp",
+        Modifier.offset(y = top - 310.u).wrapContentHeight(Alignment.Top, true).fillMaxWidth().height(1110.u),
+    )
+}
+
+/** Decoration of the lower edge. */
+@Composable
+fun BoxScope.Foot() {
+    val key = LocalEdition.current.key
+    val height = when (key) { "rias", "riyo", "schooldays" -> 268; "lain" -> 640; else -> return }
+    Art("foot_$key.webp", Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height.u))
+}
+
+/** Full-body sprite in front of the emblem of its series. */
+@Composable
+fun Mascot(modifier: Modifier = Modifier, scale: Float = 1f) {
+    val edition = LocalEdition.current
+    val (width, height) = when (edition.key) {
+        "rebecca" -> 299 to 176; "riyo", "schooldays" -> 243 to 176; "maka" -> 165 to 176; else -> 176 to 176
+    }
+    val apart = if (edition.key == "maka") 58 * scale else 0f
+    Box(modifier.height((190 * scale).u)) {
+        if (edition.console) {
+            Sprite("glitch_lain.jpg", 48, Modifier.align(Alignment.Center).size((150 * scale).u, (162 * scale).u), 240, 2, true)
+            return@Box
+        }
+        Art(
+            "backdrop_${edition.key}.webp",
+            Modifier.align(Alignment.TopCenter).offset(x = -apart.u, y = ((if (edition.key == "rebecca") 2 else 4) * scale).u)
+                .size((width * scale).u, (height * scale).u),
+        )
+        val (w, h) = edition.figure
+        Sprite(
+            "figure_${edition.key}.png", edition.figureFrames,
+            Modifier.align(Alignment.TopCenter).offset(x = apart.u, y = ((170 - h) * scale).u).size((w * scale).u, (h * scale).u),
+        )
+    }
+}
+
+/** Buttons to change the edition, each with the pixel portrait of its character. */
+@Composable
+fun EditionButtons(modifier: Modifier = Modifier, side: Number = 54, onSelect: (Edition) -> Unit) {
+    val current = LocalEdition.current
+    val unit = LocalUnit.current
+    Row(modifier.fillMaxWidth()) {
+        EDITIONS.forEachIndexed { index, edition ->
+            if (index > 0) Spacer(Modifier.weight(1f))
+            val on = edition.key == current.key
+            Box(
+                Modifier.size(side.u)
+                    .plate(mix(current.sheet, edition.accent, if (on) .35f else .16f), if (on) current.accent else current.line, if (on) 2.6f else 1.2f)
+                    .clip(remember(current.key, unit) {
+                        GenericShape { size, _ -> addPath(silhouette(current.key, size, size.width / side.toFloat())) }
+                    })
+                    .clickable(role = Role.Button) { onSelect(edition) }
+                    .semantics { contentDescription = "Edición ${edition.label}" },
+            ) { Sprite("sprite_${edition.key}.png", edition.spriteFrames, Modifier.fillMaxSize()) }
+        }
+    }
+}
+
+enum class Glyph(val description: String) { GEAR("Ajustes"), FOLDER("Mis descargas"), CLOSE("Cerrar") }
+
+@Composable
+fun GlyphButton(glyph: Glyph, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val edition = LocalEdition.current
+    val colour = edition.muted
+    Box(
+        modifier.size(44.u).clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = glyph.description }
+            .drawBehind {
+                val n = size.width / 44
+                val c = size.width / 2
+                when (glyph) {
+                    Glyph.GEAR -> {
+                        repeat(8) {
+                            val a = it * Math.PI / 4
+                            val way = Offset(cos(a).toFloat(), sin(a).toFloat())
+                            drawLine(colour, center + way * (7 * n), center + way * (11.5f * n), 4.4f * n)
+                        }
+                        drawCircle(colour, 6.3f * n, style = Stroke(5 * n))
+                    }
+                    Glyph.FOLDER -> {
+                        val pen = Stroke(2.6f * n, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(c - 11 * n, c + 8 * n); lineTo(c - 11 * n, c - 8 * n); lineTo(c - 3 * n, c - 8 * n)
+                            lineTo(c, c - 5 * n); lineTo(c + 11 * n, c - 5 * n); lineTo(c + 11 * n, c + 8 * n); close()
+                        }
+                        drawPath(path, colour, style = pen)
+                    }
+                    Glyph.CLOSE -> for (way in listOf(1f, -1f)) {
+                        drawLine(colour, Offset(c - 8 * n, c - 8 * n * way), Offset(c + 8 * n, c + 8 * n * way), 3 * n, StrokeCap.Round)
+                    }
+                }
+            },
+    )
+}

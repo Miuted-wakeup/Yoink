@@ -1,0 +1,26 @@
+<resources>
+    <style name="App_rias" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sheet_rias</item>
+    </style>
+    <style name="App_riyo" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sheet_riyo</item>
+    </style>
+    <style name="App_rebecca" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sheet_rebecca</item>
+    </style>
+    <style name="App_maka" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sheet_maka</item>
+    </style>
+    <style name="App_schooldays" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sheet_schooldays</item>
+    </style>
+    <style name="App_lain" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sheet_lain</item>
+    </style>
+    <style name="Sheet" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+</resources>
