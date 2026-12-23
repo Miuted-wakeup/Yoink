@@ -9,15 +9,25 @@ from typing import TextIO
 
 from core import (
     ALL_FORMATS,
-    AUDIO_FORMATS,
     AUDIO_QUALITIES,
     VIDEO_FORMATS,
-    VIDEO_QUALITIES,
     DownloadOptions,
+    DownloadResult,
     download_media,
     get_available_qualities,
-    is_audio_format,
 )
+from media import AnalysisError, DownloadChoice, MediaAnalysis, MediaKind
+from universal import (
+    DEFAULT_TEMPLATE,
+    CookieSource,
+    UniversalOptions,
+    analyze_url,
+    download_choice,
+    pick_choice,
+)
+
+# Formats that only make sense after analyzing the link.
+ANALYSIS_FORMATS: tuple[str, ...] = ("original", "jpg", "png", "gif")
 
 
 def _configure_stdio() -> None:
@@ -41,81 +51,51 @@ def _read_urls_file(file_path: Path) -> list[str]:
     return urls
 
 
-def _ask_download_mode() -> str:
-    while True:
-        choice = input("\n¿Descargar uno o varios videos? [u/v]: ").strip().lower()
-        if choice in {"u", "uno", "1"}:
-            return "single"
-        if choice in {"v", "varios", "m"}:
-            return "batch"
-        print("Ingresa 'u' para uno o 'v' para varios.")
-
-
-def _ask_single_url() -> str:
-    while True:
-        url = input("Pega el link de YouTube: ").strip()
-        if url:
-            return url
-        print("El link no puede estar vacío. Intenta de nuevo.")
-
-
-def _ask_batch_urls() -> list[str]:
+def _ask_urls() -> list[str]:
     urls: list[str] = []
-    print("\nIngresa los links de YouTube (deja en blanco para terminar):")
-    counter = 1
+    print("\nPega uno o varios links (deja en blanco para terminar):")
     while True:
-        url = input(f"Link {counter}: ").strip()
+        url = input(f"Link {len(urls) + 1}: ").strip()
         if not url:
             if urls:
-                break
+                return urls
             print("Debes ingresar al menos un link.")
             continue
-        urls.append(url)
-        counter += 1
-    return urls
+        urls.extend(url.split())
 
 
-def _ask_format() -> str:
-    formats = list(ALL_FORMATS)
-    print("\nFormatos disponibles:")
-    for idx, fmt in enumerate(formats, start=1):
-        kind = "Audio" if is_audio_format(fmt) else "Video"
-        print(f"{idx}. {fmt} ({kind})")
+def _parse_selection(text: str, total: int) -> list[int] | None:
+    """Parse "1,3-5" into zero-based positions; None if anything is out of range."""
+    selected: list[int] = []
+    for token in text.replace(",", " ").split():
+        first, _, last = token.partition("-")
+        if not first.isdigit() or (last and not last.isdigit()):
+            return None
+        start, end = int(first), int(last or first)
+        if not 1 <= start <= end <= total:
+            return None
+        selected.extend(i for i in range(start - 1, end) if i not in selected)
+    return selected or None
 
+
+def _describe(choice: DownloadChoice) -> str:
+    detail = f"  ({choice.detail})" if choice.detail else ""
+    mark = "  [recomendada]" if choice.recommended else ""
+    return f"{choice.label}{detail}{mark}"
+
+
+def _ask_choices(analysis: MediaAnalysis) -> list[DownloadChoice]:
+    print(f"\n{analysis.site} · {analysis.title}")
+    for number, choice in enumerate(analysis.choices, start=1):
+        print(f"{number:>3}. {_describe(choice)}")
     while True:
-        choice = input("Elige el formato por número o nombre [1 = mp4]: ").strip().lower()
-        if not choice:
-            return "mp4"
-        if choice in formats:
-            return choice
-        if choice.isdigit():
-            idx = int(choice)
-            if 1 <= idx <= len(formats):
-                return formats[idx - 1]
+        text = input("Elige una o varias opciones (ej. 1,3 o 2-4) [Enter = recomendada]: ").strip()
+        if not text:
+            return [analysis.recommended]
+        positions = _parse_selection(text, len(analysis.choices))
+        if positions is not None:
+            return [analysis.choices[i] for i in positions]
         print("Opción inválida. Intenta de nuevo.")
-
-
-def _ask_video_quality(urls: list[str], allow_playlist: bool) -> str:
-    print(f"\nDetectando calidades para {len(urls)} URL(s)...")
-    detected = get_available_qualities(urls, allow_playlist=allow_playlist)
-    options = ["best"] + [str(h) for h in detected if str(h) in VIDEO_QUALITIES]
-    if len(options) == 1:
-        options = list(VIDEO_QUALITIES)
-
-    print("\nCalidades de video disponibles:")
-    for idx, q in enumerate(options, start=1):
-        label = "Máxima disponible (best)" if q == "best" else f"{q}p"
-        print(f"{idx}. {label}")
-
-    while True:
-        choice = input("Elige una opción por número [1 = best]: ").strip()
-        if not choice:
-            return "best"
-        if choice.isdigit():
-            idx = int(choice)
-            if 1 <= idx <= len(options):
-                return options[idx - 1]
-        print("Opción fuera de rango. Intenta de nuevo.")
 
 
 def _ask_audio_quality() -> str:
@@ -152,55 +132,88 @@ def _ask_yes_no(prompt: str, default: bool = False) -> bool:
 
 def _ask_destination_folder() -> Path:
     default_folder = Path.cwd()
-    raw_value = input(f"Carpeta destino (Enter para usar {default_folder}): ").strip()
+    raw_value = input(f"Carpeta destino (Enter para usar {default_folder}): ").strip().strip('"')
     destination = Path(raw_value).expanduser() if raw_value else default_folder
     destination.mkdir(parents=True, exist_ok=True)
     return destination
 
 
-def run_interactive() -> int:
-    print("YouTube Downloader (yt-dlp + ffmpeg)")
+def _ask_session() -> CookieSource:
+    value = input(
+        "Para reintentar con tu sesión escribe la ruta de cookies.txt o 'firefox' "
+        "(Enter para omitir): "
+    ).strip().strip('"')
+    if not value:
+        return CookieSource()
+    if value.lower() == "firefox":
+        return CookieSource("firefox")
+    return CookieSource("file", value)
 
-    mode = _ask_download_mode()
-    urls = [_ask_single_url()] if mode == "single" else _ask_batch_urls()
-    allow_playlist = _ask_yes_no("¿Permitir descargar playlist completa si el link es una lista?", default=False)
-    media_format = _ask_format()
 
-    if is_audio_format(media_format):
-        video_quality = "best"
-        audio_quality = _ask_audio_quality()
-    else:
-        video_quality = _ask_video_quality(urls, allow_playlist=allow_playlist)
-        audio_quality = "0"
+def _interactive_analysis(
+    url: str, cookies: CookieSource, allow_playlist: bool
+) -> tuple[MediaAnalysis, CookieSource] | None:
+    while True:
+        try:
+            analysis = analyze_url(
+                url, cookies=cookies, allow_playlist=allow_playlist, log_cb=_print_log
+            )
+            return analysis, cookies
+        except AnalysisError as exc:
+            _print_log("error", str(exc))
+            if not exc.needs_login or cookies.kind != "none":
+                return None
+            cookies = _ask_session()
+            if cookies.kind == "none":
+                return None
 
-    destination_folder = _ask_destination_folder()
-    embed_metadata = _ask_yes_no("¿Incrustar metadatos?", default=False)
-    embed_thumbnail = _ask_yes_no("¿Incrustar miniatura (portada)?", default=False)
-    download_subtitles = (
-        False
-        if is_audio_format(media_format)
-        else _ask_yes_no("¿Descargar subtítulos (es, en)?", default=False)
-    )
 
-    options = DownloadOptions(
-        urls=urls,
-        output_dir=destination_folder,
-        media_format=media_format,
-        video_quality=video_quality,
-        audio_quality=audio_quality,
-        allow_playlist=allow_playlist,
-        embed_metadata=embed_metadata,
-        embed_thumbnail=embed_thumbnail,
-        download_subtitles=download_subtitles,
-    )
+def _print_log(level: str, msg: str) -> None:
+    prefix = {"warning": "⚠ ", "error": "✗ ", "success": "✓ "}.get(level, "")
+    print(f"{prefix}{msg}")
 
-    def _log(level: str, msg: str) -> None:
-        prefix = {"warning": "⚠ ", "error": "✗ ", "success": "✓ "}.get(level, "")
-        print(f"{prefix}{msg}")
 
-    print(f"\nDescargando {len(urls)} elemento(s) en {media_format} hacia: {destination_folder}")
-    results = download_media(options, log_cb=_log)
-    ok = all(r.success for r in results)
+def run_interactive(cookies: CookieSource | None = None) -> int:
+    _configure_stdio()
+    cookies = cookies or CookieSource()
+    print("Descargador universal (yt-dlp + gallery-dl + ffmpeg)")
+
+    urls = _ask_urls()
+    allow_playlist = _ask_yes_no("¿Permitir descargar playlist completa si el link es una lista?")
+
+    selections: list[tuple[MediaAnalysis, list[DownloadChoice], CookieSource]] = []
+    failed = 0
+    for url in urls:
+        found = _interactive_analysis(url, cookies, allow_playlist)
+        if found is None:
+            failed += 1
+            continue
+        analysis, used_cookies = found
+        selections.append((analysis, _ask_choices(analysis), used_cookies))
+    if not selections:
+        print("\n⚠ No hay nada para descargar.")
+        return 1
+
+    chosen = [choice for _, choices, _ in selections for choice in choices]
+    has_audio = any(c.kind is MediaKind.AUDIO for c in chosen)
+    has_video = any(c.kind is MediaKind.VIDEO for c in chosen)
+    options = UniversalOptions()
+    if has_audio:
+        options.audio_quality = _ask_audio_quality()
+    destination = _ask_destination_folder()
+    if has_audio or has_video:
+        options.embed_metadata = _ask_yes_no("¿Incrustar metadatos?")
+        options.embed_thumbnail = _ask_yes_no("¿Incrustar miniatura (portada)?")
+    if has_video:
+        options.download_subtitles = _ask_yes_no("¿Descargar subtítulos (es, en)?")
+
+    ok = failed == 0
+    for analysis, choices, used_cookies in selections:
+        options.cookies = used_cookies
+        for choice in choices:
+            print(f"\nDescargando: {choice.label} · {analysis.title}")
+            result = download_choice(analysis, choice, destination, options, log_cb=_print_log)
+            ok = ok and result.success
     if ok:
         print("\n✓ Todas las descargas completadas.")
         return 0
@@ -208,18 +221,26 @@ def run_interactive() -> int:
     return 1
 
 
+def _quality(value: str) -> str:
+    text = value.strip().lower()
+    if text == "best" or (text.isascii() and text.isdigit() and int(text) > 0):
+        return text
+    raise argparse.ArgumentTypeError("usa 'best' o una altura en píxeles (ej. 1080)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ytdl",
         description=(
-            "Descargador rápido de videos y audio de YouTube (yt-dlp + ffmpeg). "
-            "Si se ejecuta sin argumentos, inicia el modo interactivo."
+            "Descargador universal de videos, audio, imágenes y GIF "
+            "(yt-dlp + gallery-dl + ffmpeg). Sin -f analiza el link y descarga la opción "
+            "recomendada. Sin argumentos inicia el modo interactivo."
         ),
     )
     parser.add_argument(
         "urls",
         nargs="*",
-        help="Una o más URLs de YouTube a descargar.",
+        help="Una o más URLs a descargar.",
     )
     parser.add_argument(
         "--urls-file",
@@ -231,17 +252,20 @@ def build_parser() -> argparse.ArgumentParser:
         "-f",
         "--format",
         dest="media_format",
-        choices=ALL_FORMATS,
-        default="mp4",
-        help="Formato de salida (video: mp4, mkv, webm; audio: mp3, m4a, wav, flac, opus). Default: mp4.",
+        choices=ALL_FORMATS + ANALYSIS_FORMATS,
+        default=None,
+        help=(
+            "Formato de salida (video: mp4, mkv, webm; audio: mp3, m4a, wav, flac, opus; "
+            "según el contenido: original, jpg, png, gif). Default: la opción recomendada."
+        ),
     )
     parser.add_argument(
         "-q",
         "--quality",
         dest="video_quality",
-        choices=VIDEO_QUALITIES,
+        type=_quality,
         default="best",
-        help="Calidad máxima de video (best, 2160, 1440, 1080, 720, 480, 360, 240). Default: best.",
+        help="Calidad máxima de video: best o una altura (2160, 1080, 720...). Default: best.",
     )
     parser.add_argument(
         "--audio-quality",
@@ -283,13 +307,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--template",
-        default="%(title)s.%(ext)s",
+        default=DEFAULT_TEMPLATE,
         help="Plantilla de nombre de archivo yt-dlp. Default: %%(title)s.%%(ext)s.",
     )
     parser.add_argument(
         "--list-qualities",
         action="store_true",
         help="Lista las resoluciones de video disponibles sin descargar.",
+    )
+    parser.add_argument(
+        "--list",
+        dest="list_options",
+        action="store_true",
+        help="Analiza los links y lista las opciones de descarga con su id, sin descargar.",
+    )
+    parser.add_argument(
+        "--option",
+        dest="option_ids",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="Id de una opción de --list (repetible o separado por comas).",
+    )
+    session = parser.add_mutually_exclusive_group()
+    session.add_argument(
+        "--cookies",
+        type=Path,
+        default=None,
+        metavar="ARCHIVO",
+        help="Usar tu sesión desde un archivo cookies.txt (no se modifica).",
+    )
+    session.add_argument(
+        "--cookies-from-browser",
+        choices=("firefox",),
+        default=None,
+        help="Usar tu sesión de Firefox.",
     )
     parser.add_argument(
         "--json",
@@ -312,21 +364,132 @@ def _make_cli_logger(stream: TextIO) -> callable:
     return _log
 
 
+def _cookie_source(args: argparse.Namespace) -> CookieSource:
+    if args.cookies is not None:
+        path = args.cookies.expanduser()
+        if not path.is_file():
+            raise FileNotFoundError(f"No existe el archivo de cookies: {path}")
+        return CookieSource("file", str(path))
+    if args.cookies_from_browser:
+        return CookieSource(args.cookies_from_browser)
+    return CookieSource()
+
+
+def _fail(args: argparse.Namespace, message: str) -> int:
+    if args.json:
+        print(json.dumps({"ok": False, "error": message}, ensure_ascii=False))
+    else:
+        print(f"Error: {message}", file=sys.stderr)
+    return 2
+
+
+def _choice_payload(choice: DownloadChoice) -> dict[str, object]:
+    return {
+        "id": choice.id,
+        "kind": choice.kind.value,
+        "label": choice.label,
+        "detail": choice.detail,
+        "format": choice.target,
+        "recommended": choice.recommended,
+    }
+
+
+def _run_list(args: argparse.Namespace, urls: list[str], cookies: CookieSource) -> int:
+    log_cb = _make_cli_logger(sys.stderr)
+    reports: list[dict[str, object]] = []
+    for url in urls:
+        try:
+            analysis = analyze_url(
+                url, cookies=cookies, allow_playlist=args.playlist, log_cb=log_cb
+            )
+        except AnalysisError as exc:
+            reports.append(
+                {"url": url, "ok": False, "error": str(exc), "needs_login": exc.needs_login}
+            )
+            if not args.json:
+                print(f"\n{url}\n  Error: {exc}")
+            continue
+        reports.append(
+            {
+                "url": analysis.url,
+                "ok": True,
+                "site": analysis.site,
+                "title": analysis.title,
+                "truncated": analysis.truncated,
+                "choices": [_choice_payload(c) for c in analysis.choices],
+            }
+        )
+        if not args.json:
+            print(f"\n{analysis.site} · {analysis.title}")
+            for choice in analysis.choices:
+                print(f"  {choice.id:<18} {_describe(choice)}")
+    ok = all(r["ok"] for r in reports)
+    if args.json:
+        print(json.dumps({"ok": ok, "results": reports}, ensure_ascii=False))
+    return 0 if ok else 1
+
+
+def _download_analyzed(
+    args: argparse.Namespace, url: str, cookies: CookieSource, option_ids: list[str]
+) -> list[DownloadResult]:
+    log_cb = _make_cli_logger(sys.stderr if args.json else sys.stdout)
+    media_format = args.media_format
+    try:
+        analysis = analyze_url(url, cookies=cookies, allow_playlist=args.playlist, log_cb=log_cb)
+        if option_ids:
+            unknown = [i for i in option_ids if analysis.choice(i) is None]
+            if unknown:
+                available = ", ".join(c.id for c in analysis.choices)
+                raise AnalysisError(
+                    f"Opción no disponible: {', '.join(unknown)}. Disponibles: {available}"
+                )
+            choices = [analysis.choice(i) for i in option_ids]
+        else:
+            wanted = media_format if media_format in ANALYSIS_FORMATS else None
+            choices = [pick_choice(analysis, wanted, args.video_quality)]
+    except AnalysisError as exc:
+        log_cb("error", str(exc))
+        return [DownloadResult(url=url, success=False, error=str(exc))]
+
+    options = UniversalOptions(
+        video_format=media_format if media_format in VIDEO_FORMATS else "mp4",
+        audio_quality=args.audio_quality,
+        embed_metadata=args.embed_metadata,
+        embed_thumbnail=args.embed_thumbnail,
+        download_subtitles=args.subtitles,
+        subtitle_langs=args.sub_lang,
+        filename_template=args.template,
+        cookies=cookies,
+    )
+    output_dir = args.output.expanduser()
+    return [
+        download_choice(analysis, choice, output_dir, options, log_cb=log_cb)
+        for choice in choices
+    ]
+
+
 def run_cli(args: argparse.Namespace) -> int:
+    _configure_stdio()
     urls: list[str] = [u.strip() for u in args.urls if u.strip()]
     if args.urls_file is not None:
         urls.extend(_read_urls_file(args.urls_file))
 
     if not urls:
-        msg = "Debes especificar al menos una URL o --urls-file."
-        if args.json:
-            print(json.dumps({"ok": False, "error": msg}, ensure_ascii=False))
-        else:
-            print(f"Error: {msg}", file=sys.stderr)
-        return 2
+        return _fail(args, "Debes especificar al menos una URL o --urls-file.")
+    try:
+        cookies = _cookie_source(args)
+        cookies_text = cookies.read_text()
+    except OSError as exc:
+        return _fail(args, str(exc))
+    from_browser = "firefox" if cookies.kind == "firefox" else None
 
     if args.list_qualities:
-        qualities = get_available_qualities(urls, allow_playlist=args.playlist)
+        qualities = get_available_qualities(
+            urls,
+            allow_playlist=args.playlist,
+            cookies_text=cookies_text,
+            cookies_from_browser=from_browser,
+        )
         if args.json:
             print(json.dumps({"ok": True, "qualities": qualities}, ensure_ascii=False))
         else:
@@ -336,29 +499,42 @@ def run_cli(args: argparse.Namespace) -> int:
                 print("No se detectaron resoluciones de video.")
         return 0
 
-    log_stream = sys.stderr if args.json else sys.stdout
-    options = DownloadOptions(
-        urls=urls,
-        output_dir=args.output.expanduser(),
-        media_format=args.media_format,
-        video_quality=args.video_quality,
-        audio_quality=args.audio_quality,
-        allow_playlist=args.playlist,
-        embed_metadata=args.embed_metadata,
-        embed_thumbnail=args.embed_thumbnail,
-        download_subtitles=args.subtitles,
-        subtitle_langs=args.sub_lang,
-        filename_template=args.template,
-    )
+    if args.list_options:
+        return _run_list(args, urls, cookies)
 
-    results = download_media(options, log_cb=_make_cli_logger(log_stream))
+    option_ids = [i.strip() for value in args.option_ids for i in value.split(",") if i.strip()]
+    output_dir = args.output.expanduser()
+
+    if args.media_format in ALL_FORMATS and not option_ids:
+        # An explicit video or audio format goes straight to yt-dlp, as it always did.
+        options = DownloadOptions(
+            urls=urls,
+            output_dir=output_dir,
+            media_format=args.media_format,
+            video_quality=args.video_quality,
+            audio_quality=args.audio_quality,
+            allow_playlist=args.playlist,
+            embed_metadata=args.embed_metadata,
+            embed_thumbnail=args.embed_thumbnail,
+            download_subtitles=args.subtitles,
+            subtitle_langs=args.sub_lang,
+            filename_template=args.template,
+            cookies_text=cookies_text,
+            cookies_from_browser=from_browser,
+        )
+        log_stream = sys.stderr if args.json else sys.stdout
+        results = download_media(options, log_cb=_make_cli_logger(log_stream))
+    else:
+        results = [
+            r for url in urls for r in _download_analyzed(args, url, cookies, option_ids)
+        ]
     all_ok = all(r.success for r in results)
 
     if args.json:
         payload = {
             "ok": all_ok,
-            "format": options.media_format,
-            "output_dir": str(options.output_dir),
+            "format": args.media_format or "auto",
+            "output_dir": str(output_dir),
             "results": [asdict(r) for r in results],
         }
         print(json.dumps(payload, ensure_ascii=False))
@@ -380,7 +556,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw_argv)
 
     if args.interactive:
-        return run_interactive()
+        try:
+            cookies = _cookie_source(args)
+        except OSError as exc:
+            return _fail(args, str(exc))
+        return run_interactive(cookies)
 
     return run_cli(args)
 
