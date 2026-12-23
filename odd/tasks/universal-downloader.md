@@ -56,8 +56,8 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 ## Progress
 
 - Baseline imported into Git on `main`; work happens on `feat/universal-downloader`.
-- T1: e42d6e4, 208b14d, cbd117b. T2: 2fda4a3. T3: 1a81b62. T4: 2ad8db6, 15df162, 72ed35b.
-- T5 found and fixed in b7db0fe: Imgur MP4 without a declared height was not selectable, TikTok audio was mislabeled as MP3, long playlists reported 200 items. GUI: the options list was cramped and the progress bar stayed full after an analysis.
+- T1: d3bfc63, 9cfaca4, 181ee33. T2: 74e17a3. T3: 5a39e26. T4: 1f45ec3, 3cd0848, 212f1e7.
+- T5 found and fixed in 22dde2b: Imgur MP4 without a declared height was not selectable, TikTok audio was mislabeled as MP3, long playlists reported 200 items. GUI: the options list was cramped and the progress bar stayed full after an analysis.
 
 ## Verification evidence (2026-12-22)
 

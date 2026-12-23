@@ -147,6 +147,8 @@ Para transcribir archivos descargados usando `faster-whisper`:
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-## Créditos y licencias
+## Licencia y créditos
 
-Los personajes y las ilustraciones pertenecen a sus autores; están detallados en [CREDITS.md](CREDITS.md), junto con las licencias de los programas incluidos. Si distribuyes los ejecutables o el APK, debes cumplir los términos de la GPL de `gallery-dl` y `youtubedl-android`.
+El código de este proyecto es libre, con [licencia MIT](LICENSE): cualquiera puede usarlo, modificarlo y compartirlo para lo que quiera, siempre que conserve el aviso de licencia.
+
+La licencia no cubre los personajes ni las ilustraciones, que pertenecen a sus autores (ver [CREDITS.md](CREDITS.md)). Los ejecutables y el APK incluyen programas con licencia GPL: si los distribuyes, debes cumplir también sus términos.
