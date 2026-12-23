@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import io
 import shutil
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -43,6 +44,9 @@ class DownloadOptions:
     download_subtitles: bool = False
     subtitle_langs: str = "es,en"
     filename_template: str = "%(title)s.%(ext)s"
+    playlist_items: str | None = None
+    cookies_text: str | None = None
+    cookies_from_browser: str | None = None
 
 
 @dataclass
@@ -52,6 +56,7 @@ class DownloadResult:
     title: str | None = None
     filepath: str | None = None
     error: str | None = None
+    filepaths: list[str] = field(default_factory=list)
 
 
 ProgressCallback = Callable[[dict[str, Any]], None]
@@ -104,6 +109,16 @@ def is_audio_format(fmt: str) -> bool:
     return fmt.lower().strip() in AUDIO_FORMATS
 
 
+def _apply_cookies(
+    ydl_opts: dict[str, Any], cookies_text: str | None, cookies_from_browser: str | None
+) -> None:
+    # A fresh in-memory copy, so yt-dlp never rewrites the user's cookies file.
+    if cookies_text is not None:
+        ydl_opts["cookiefile"] = io.StringIO(cookies_text)
+    if cookies_from_browser:
+        ydl_opts["cookiesfrombrowser"] = (cookies_from_browser,)
+
+
 def _collect_heights_from_info(info: dict[str, Any] | None, heights: set[int]) -> None:
     if not info:
         return
@@ -120,7 +135,10 @@ def _collect_heights_from_info(info: dict[str, Any] | None, heights: set[int]) -
 
 
 def get_available_qualities(
-    urls: list[str], allow_playlist: bool = False
+    urls: list[str],
+    allow_playlist: bool = False,
+    cookies_text: str | None = None,
+    cookies_from_browser: str | None = None,
 ) -> list[int]:
     """Inspect URLs and return available video heights sorted descending."""
     all_heights: set[int] = set()
@@ -140,6 +158,7 @@ def get_available_qualities(
         clean_url = url.strip()
         if not clean_url:
             continue
+        _apply_cookies(ydl_opts, cookies_text, cookies_from_browser)
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(clean_url, download=False)
@@ -163,7 +182,9 @@ def build_ydl_opts(
     if fmt not in ALL_FORMATS:
         raise ValueError(f"Formato no soportado: {options.media_format}")
 
-    outtmpl = str(options.output_dir / options.filename_template)
+    # Long titles would exceed the Windows path limit.
+    template = options.filename_template.replace("%(title)s", "%(title).150B")
+    outtmpl = str(options.output_dir / template)
     ydl_opts: dict[str, Any] = {
         "outtmpl": outtmpl,
         "noplaylist": not options.allow_playlist,
@@ -174,6 +195,9 @@ def build_ydl_opts(
     js_runtimes = detect_js_runtimes()
     if js_runtimes:
         ydl_opts["js_runtimes"] = js_runtimes
+    if options.playlist_items:
+        ydl_opts["playlist_items"] = options.playlist_items
+    _apply_cookies(ydl_opts, options.cookies_text, options.cookies_from_browser)
 
     if progress_hooks:
         ydl_opts["progress_hooks"] = progress_hooks
@@ -208,7 +232,8 @@ def build_ydl_opts(
         if quality == "best":
             ydl_opts["format"] = "best" if fallback else "bestvideo+bestaudio/best"
         else:
-            if quality not in VIDEO_QUALITIES:
+            # Vertical videos have heights such as 1920 or 640.
+            if not (quality.isascii() and quality.isdigit() and int(quality) > 0):
                 raise ValueError(f"Calidad de video no soportada: {options.video_quality}")
             ydl_opts["format"] = (
                 f"best[height<={quality}]"
