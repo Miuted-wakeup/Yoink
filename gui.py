@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import threading
+import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
 from typing import Any
 
 # PyInstaller --windowed sets sys.stdout / sys.stderr to None; guard early.
@@ -15,11 +17,27 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
+from yt_dlp.version import __version__ as YTDLP_VERSION
+
 from core import (
     AUDIO_QUALITIES,
     VIDEO_FORMATS,
     DownloadResult,
     detect_ffmpeg,
+)
+import gui_art as art
+import gui_theme as look
+from gui_commands import SHORTCUTS, ConsoleCommands
+from gui_console import TABS, TITLE_BAR, NaviPane, Terminal
+from gui_widgets import (
+    Button,
+    Choice,
+    EditionTab,
+    OptionList,
+    ProgressTrack,
+    Stage,
+    StatusLine,
+    Toggle,
 )
 from media import AnalysisError, DownloadChoice, MediaAnalysis, clean_message
 from universal import CookieSource, UniversalOptions, analyze_url, download_choice
@@ -59,6 +77,7 @@ def _load_config() -> dict[str, Any]:
         "embed_metadata": False,
         "embed_thumbnail": False,
         "download_subtitles": False,
+        "theme": look.DEFAULT_THEME,
     }
     cfg_path = _get_config_path()
     try:
@@ -104,27 +123,20 @@ def _format_eta(eta: int | float | None) -> str:
 
 
 class YTDownloaderApp:
-    BG = "#141820"
-    SURFACE = "#1e2430"
-    SURFACE_ALT = "#262e3d"
-    FG = "#eef2f7"
-    MUTED = "#9aa6b8"
-    ACCENT = "#3b82f6"
-    ACCENT_HOVER = "#2563eb"
-    DANGER = "#ef4444"
-    SUCCESS = "#22c55e"
-    WARNING = "#f59e0b"
+    MARGIN = 26
+    ytdlp_version = YTDLP_VERSION
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Descargador universal")
-        # Taller screens get more room for the options list.
-        height = max(720, min(900, self.root.winfo_screenheight() - 120))
-        self.root.geometry(f"760x{height}")
-        self.root.minsize(640, 660)
-        self.root.configure(bg=self.BG)
+        self.root.title("Descargador universal · Muted Edition")
+        height = max(660, min(780, self.root.winfo_screenheight() - 100))
+        self.root.geometry(f"1200x{height}")
+        self.root.minsize(1060, 660)
 
         self._config = _load_config()
+        self._theme = look.THEMES.get(
+            str(self._config.get("theme")), look.THEMES[look.DEFAULT_THEME]
+        )
         self._cancel_event: threading.Event | None = None
         self._worker: threading.Thread | None = None
         self._worker_running = False
@@ -132,6 +144,8 @@ class YTDownloaderApp:
         self._generation = 0
         self._closed = False
         self._progress_indeterminate = False
+        self._started = time.monotonic()
+        self._has_ffmpeg = bool(detect_ffmpeg())
 
         # Analysis results, the inputs that produced them and the rows of the tree.
         self._analyzed: tuple[Any, ...] | None = None
@@ -169,381 +183,275 @@ class YTDownloaderApp:
         self.cookies_name_var = tk.StringVar()
         self._cookies_path: str | None = None
         self._last_session = SESSION_NONE
-        self.status_var = tk.StringVar(value="Pega un link y pulsa Analizar.")
-        self.progress_var = tk.DoubleVar(value=0.0)
 
-        self._configure_styles()
         self._build_ui()
+        self._style_title_bar()
         self._refresh_controls()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        if not detect_ffmpeg():
+        if not self._has_ffmpeg:
             self._append_log(
                 "warning",
                 "Aviso: no se detectó 'ffmpeg' en PATH. Es necesario para convertir audio, imágenes o GIF y para combinar video de alta calidad.",
             )
 
-    def _configure_styles(self) -> None:
-        style = ttk.Style(self.root)
-        style.theme_use("clam")
-
-        style.configure(".", background=self.BG, foreground=self.FG, font=("Segoe UI", 10))
-        style.configure("TFrame", background=self.BG)
-        style.configure(
-            "Card.TLabelframe",
-            background=self.SURFACE,
-            foreground=self.FG,
-            bordercolor="#2f394b",
-            relief="solid",
-            borderwidth=1,
-        )
-        style.configure(
-            "Card.TLabelframe.Label",
-            background=self.SURFACE,
-            foreground=self.FG,
-            font=("Segoe UI", 10, "bold"),
-        )
-        style.configure("Card.TFrame", background=self.SURFACE)
-        style.configure("Card.TLabel", background=self.SURFACE, foreground=self.FG)
-        style.configure("Muted.TLabel", background=self.BG, foreground=self.MUTED)
-        style.configure("CardMuted.TLabel", background=self.SURFACE, foreground=self.MUTED)
-
-        style.configure(
-            "Card.TRadiobutton",
-            background=self.SURFACE,
-            foreground=self.FG,
-            focuscolor=self.ACCENT,
-        )
-        style.map(
-            "Card.TRadiobutton",
-            background=[("active", self.SURFACE)],
-            foreground=[("disabled", self.MUTED)],
-        )
-
-        style.configure(
-            "Card.TCheckbutton",
-            background=self.SURFACE,
-            foreground=self.FG,
-            focuscolor=self.ACCENT,
-        )
-        style.map(
-            "Card.TCheckbutton",
-            background=[("active", self.SURFACE)],
-            foreground=[("disabled", self.MUTED)],
-        )
-
-        style.configure(
-            "TEntry",
-            fieldbackground=self.SURFACE_ALT,
-            foreground=self.FG,
-            insertcolor=self.FG,
-            bordercolor="#3b475d",
-            padding=5,
-        )
-        style.configure(
-            "TCombobox",
-            fieldbackground=self.SURFACE_ALT,
-            background=self.SURFACE_ALT,
-            foreground=self.FG,
-            arrowcolor=self.FG,
-            bordercolor="#3b475d",
-            padding=4,
-        )
-        style.map(
-            "TCombobox",
-            fieldbackground=[("readonly", self.SURFACE_ALT)],
-            selectbackground=[("readonly", self.ACCENT)],
-            selectforeground=[("readonly", "#ffffff")],
-        )
-
-        style.configure(
-            "TButton",
-            background=self.SURFACE_ALT,
-            foreground=self.FG,
-            bordercolor="#3b475d",
-            padding=(10, 6),
-        )
-        style.map(
-            "TButton",
-            background=[("active", "#323d52"), ("disabled", "#1a202b")],
-            foreground=[("disabled", self.MUTED)],
-        )
-
-        style.configure(
-            "Accent.TButton",
-            background=self.ACCENT,
-            foreground="#ffffff",
-            font=("Segoe UI", 10, "bold"),
-            padding=(16, 8),
-        )
-        style.map(
-            "Accent.TButton",
-            background=[("active", self.ACCENT_HOVER), ("disabled", "#25344f")],
-            foreground=[("disabled", self.MUTED)],
-        )
-
-        style.configure(
-            "Danger.TButton",
-            background="#7f1d1d",
-            foreground="#ffffff",
-            padding=(12, 8),
-        )
-        style.map(
-            "Danger.TButton",
-            background=[("active", self.DANGER), ("disabled", "#2b1d22")],
-            foreground=[("disabled", self.MUTED)],
-        )
-
-        style.configure(
-            "Treeview",
-            background=self.SURFACE_ALT,
-            fieldbackground=self.SURFACE_ALT,
-            foreground=self.FG,
-            bordercolor="#3b475d",
-            rowheight=24,
-        )
-        style.map(
-            "Treeview",
-            background=[("selected", self.ACCENT)],
-            foreground=[("selected", "#ffffff")],
-        )
-        style.configure(
-            "Treeview.Heading",
-            background=self.SURFACE,
-            foreground=self.MUTED,
-            bordercolor="#3b475d",
-        )
-        style.map("Treeview.Heading", background=[("active", self.SURFACE)])
-        self.root.option_add("*TCombobox*Listbox.background", self.SURFACE_ALT)
-        self.root.option_add("*TCombobox*Listbox.foreground", self.FG)
-
-        style.configure(
-            "Horizontal.TProgressbar",
-            troughcolor=self.SURFACE_ALT,
-            background=self.ACCENT,
-            bordercolor=self.SURFACE,
-            thickness=14,
-        )
-
     def _build_ui(self) -> None:
-        container = ttk.Frame(self.root, padding=12)
-        container.pack(fill="both", expand=True)
-        container.columnconfigure(0, weight=1)
-        # Only the options list and the log shrink on small windows.
-        container.rowconfigure(2, weight=3, minsize=110)
-        container.rowconfigure(6, weight=1, minsize=70)
+        self._icon = tk.PhotoImage(file=str(look.ASSETS / "icon.png"))
+        self.root.iconphoto(True, self._icon)
+        self.stage = stage = Stage(self.root, self._draw)
+        stage.pack(fill="both", expand=True)
 
-        # Header
-        header = ttk.Frame(container)
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        ttk.Label(header, text="Descargador universal", font=("Segoe UI", 15, "bold")).pack(
-            side="left"
-        )
-        ttk.Label(header, text="Video, audio, imágenes y GIF", style="Muted.TLabel").pack(
-            side="right", pady=(4, 0)
-        )
+        self.tabs = [
+            EditionTab(stage, theme, self._select_theme, self._name_edition)
+            for theme in look.THEMES.values()
+        ]
+        self.status = StatusLine(stage, "Pega un link y pulsa Analizar.")
 
         # Links
-        urls_frame = ttk.Labelframe(
-            container, text="Links (uno por línea)", style="Card.TLabelframe", padding=8
-        )
-        urls_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
-        urls_frame.columnconfigure(0, weight=1)
-
-        text_wrap = ttk.Frame(urls_frame, style="Card.TFrame")
-        text_wrap.grid(row=0, column=0, sticky="ew")
-        text_wrap.columnconfigure(0, weight=1)
-
         self.urls_text = tk.Text(
-            text_wrap,
-            height=3,
-            width=20,
-            bg=self.SURFACE_ALT,
-            fg=self.FG,
-            insertbackground=self.FG,
-            relief="flat",
-            font=("Consolas", 10),
-            padx=8,
-            pady=6,
-            wrap="none",
+            stage, height=3, width=20, relief="flat", bd=0, highlightthickness=0,
+            wrap="none", undo=True,
         )
-        self.urls_text.grid(row=0, column=0, sticky="ew")
         self.urls_text.bind("<<Modified>>", self._on_links_modified)
-        urls_scroll = ttk.Scrollbar(text_wrap, orient="vertical", command=self.urls_text.yview)
-        urls_scroll.grid(row=0, column=1, sticky="ns")
-        self.urls_text.configure(yscrollcommand=urls_scroll.set)
-
-        url_btns = ttk.Frame(urls_frame, style="Card.TFrame")
-        url_btns.grid(row=0, column=1, sticky="ns", padx=(8, 0))
-        self.paste_btn = ttk.Button(url_btns, text="Pegar", command=self._paste_url)
-        self.paste_btn.pack(fill="x", pady=(0, 4))
-        self.clear_btn = ttk.Button(url_btns, text="Limpiar", command=self._clear_urls)
-        self.clear_btn.pack(fill="x")
-
-        analyze_row = ttk.Frame(urls_frame, style="Card.TFrame")
-        analyze_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        self.analyze_btn = ttk.Button(
-            analyze_row, text="Analizar", style="Accent.TButton", command=self._start_analysis
+        self.paste_btn = Button(stage, "Pegar", self._paste_url)
+        self.clear_btn = Button(stage, "Limpiar", self._clear_urls)
+        self.analyze_btn = Button(stage, "Analizar", self._start_analysis, "accent", "strong")
+        self.session_combo = Choice(
+            stage, self.session_var, (SESSION_NONE, SESSION_FILE, SESSION_FIREFOX),
+            self._on_session_selected,
         )
-        self.analyze_btn.pack(side="left")
-        ttk.Label(analyze_row, text="Sesión:", style="Card.TLabel").pack(side="left", padx=(14, 6))
-        self.session_combo = ttk.Combobox(
-            analyze_row,
-            textvariable=self.session_var,
-            values=[SESSION_NONE, SESSION_FILE, SESSION_FIREFOX],
-            state="readonly",
-            width=21,
+        self.playlist_check = Toggle(
+            stage, "Playlist completa", self.playlist_var, self._on_setting_changed
         )
-        self.session_combo.pack(side="left")
-        self.session_combo.bind("<<ComboboxSelected>>", self._on_session_selected)
-        self.playlist_check = ttk.Checkbutton(
-            analyze_row,
-            text="Playlist completa",
-            variable=self.playlist_var,
-            style="Card.TCheckbutton",
-            command=self._on_setting_changed,
-        )
-        self.playlist_check.pack(side="right")
-        ttk.Label(
-            analyze_row, textvariable=self.cookies_name_var, style="CardMuted.TLabel", width=1
-        ).pack(side="left", fill="x", expand=True, padx=6)
 
         # Download options
-        tree_frame = ttk.Labelframe(
-            container, text="Opciones de descarga", style="Card.TLabelframe", padding=8
-        )
-        tree_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
-        tree_frame.columnconfigure(0, weight=1)
-        tree_frame.rowconfigure(0, weight=1)
-        self.tree = ttk.Treeview(
-            tree_frame, columns=("detail",), selectmode="extended", height=5
-        )
-        self.tree.heading("#0", text="Opción", anchor="w")
-        self.tree.heading("detail", text="Detalle", anchor="w")
-        self.tree.column("#0", width=360, stretch=True)
-        self.tree.column("detail", width=240, stretch=True)
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        tree_scroll = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
-        tree_scroll.grid(row=0, column=1, sticky="ns")
-        self.tree.configure(yscrollcommand=tree_scroll.set)
-        self.tree.tag_configure("link", font=("Segoe UI", 10, "bold"))
-        self.tree.tag_configure("failed", foreground=self.DANGER)
-        self.tree.bind("<<TreeviewSelect>>", lambda _event: self._refresh_controls())
+        self.options = OptionList(stage, self._refresh_controls)
 
         # Settings
-        settings = ttk.Labelframe(
-            container, text="Ajustes de video y audio", style="Card.TLabelframe", padding=8
+        self.format_combo = Choice(
+            stage, self.format_var, VIDEO_FORMATS, self._on_container_selected
         )
-        settings.grid(row=3, column=0, sticky="ew", pady=(0, 8))
-        combos = ttk.Frame(settings, style="Card.TFrame")
-        combos.pack(fill="x")
-        ttk.Label(combos, text="Contenedor de video:", style="Card.TLabel").pack(side="left")
-        self.format_combo = ttk.Combobox(
-            combos,
-            textvariable=self.format_var,
-            values=list(VIDEO_FORMATS),
-            state="readonly",
-            width=8,
+        self.audio_combo = Choice(
+            stage, self.audio_quality_var, [AUDIO_QUALITY_LABELS[q] for q in AUDIO_QUALITIES],
+            self._persist_settings,
         )
-        self.format_combo.pack(side="left", padx=(6, 18))
-        self.format_combo.bind("<<ComboboxSelected>>", self._on_container_selected)
-        ttk.Label(combos, text="Calidad de audio:", style="Card.TLabel").pack(side="left")
-        self.audio_combo = ttk.Combobox(
-            combos,
-            textvariable=self.audio_quality_var,
-            values=[AUDIO_QUALITY_LABELS[q] for q in AUDIO_QUALITIES],
-            state="readonly",
-            width=16,
+        self.metadata_check = Toggle(
+            stage, "Metadatos", self.metadata_var, self._persist_settings
         )
-        self.audio_combo.pack(side="left", padx=(6, 0))
-        self.audio_combo.bind("<<ComboboxSelected>>", lambda _event: self._persist_settings())
+        self.thumbnail_check = Toggle(stage, "Portada", self.thumbnail_var, self._persist_settings)
+        self.subtitles_check = Toggle(
+            stage, "Subtítulos", self.subtitles_var, self._persist_settings
+        )
 
-        checks = ttk.Frame(settings, style="Card.TFrame")
-        checks.pack(fill="x", pady=(6, 0))
-        self.metadata_check, self.thumbnail_check, self.subtitles_check = (
-            ttk.Checkbutton(
-                checks,
-                text=text,
-                variable=variable,
-                style="Card.TCheckbutton",
-                command=self._persist_settings,
-            )
-            for text, variable in (
-                ("Incrustar metadatos", self.metadata_var),
-                ("Incrustar miniatura (portada)", self.thumbnail_var),
-                ("Subtítulos (es, en)", self.subtitles_var),
-            )
+        # Destination, actions and progress
+        self.output_entry = tk.Entry(
+            stage, textvariable=self.output_dir_var, relief="flat", bd=0, highlightthickness=0,
         )
-        for check in (self.metadata_check, self.thumbnail_check, self.subtitles_check):
-            check.pack(side="left", padx=(0, 14))
+        self.browse_btn = Button(stage, "Examinar...", self._browse_folder)
+        self.open_dir_btn = Button(stage, "Abrir carpeta", self._open_folder)
+        self.download_btn = Button(stage, "Descargar", self._start_download, "accent", "action")
+        self.cancel_btn = Button(stage, "Cancelar", self._cancel_work, "danger")
+        self.progress = ProgressTrack(stage)
 
-        # Destination folder
-        dest_frame = ttk.Frame(container)
-        dest_frame.grid(row=4, column=0, sticky="ew", pady=(0, 8))
-        dest_frame.columnconfigure(1, weight=1)
-        ttk.Label(dest_frame, text="Destino:").grid(row=0, column=0, padx=(0, 8))
-        self.output_entry = ttk.Entry(dest_frame, textvariable=self.output_dir_var)
-        self.output_entry.grid(row=0, column=1, sticky="ew")
-        self.browse_btn = ttk.Button(dest_frame, text="Examinar...", command=self._browse_folder)
-        self.browse_btn.grid(row=0, column=2, padx=(8, 6))
-        self.open_dir_btn = ttk.Button(dest_frame, text="Abrir carpeta", command=self._open_folder)
-        self.open_dir_btn.grid(row=0, column=3)
-
-        # Action & Progress
-        action_frame = ttk.Frame(container)
-        action_frame.grid(row=5, column=0, sticky="ew", pady=(0, 8))
-        action_frame.columnconfigure(2, weight=1)
-        self.download_btn = ttk.Button(
-            action_frame, text="Descargar", style="Accent.TButton", command=self._start_download
+        # Console edition
+        self.navi = NaviPane(stage, self._navi_info)
+        self.commands = ConsoleCommands(self)
+        self.terminal = Terminal(
+            stage, self.progress, SHORTCUTS, self.commands.run, self.commands.click,
+            self.commands.names,
         )
-        self.download_btn.grid(row=0, column=0)
-        self.cancel_btn = ttk.Button(
-            action_frame,
-            text="Cancelar",
-            style="Danger.TButton",
-            state="disabled",
-            command=self._cancel_work,
-        )
-        self.cancel_btn.grid(row=0, column=1, padx=(8, 12))
-        # width=1 lets a long status be clipped instead of widening the window.
-        ttk.Label(
-            action_frame, textvariable=self.status_var, style="Muted.TLabel", width=1
-        ).grid(row=0, column=2, sticky="ew")
-        self.progress_bar = ttk.Progressbar(
-            action_frame, variable=self.progress_var, maximum=100.0, mode="determinate"
-        )
-        self.progress_bar.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(6, 0))
-
-        # Log output
-        log_frame = ttk.Labelframe(
-            container, text="Registro", style="Card.TLabelframe", padding=8
-        )
-        log_frame.grid(row=6, column=0, sticky="nsew")
-        log_frame.columnconfigure(0, weight=1)
-        log_frame.rowconfigure(0, weight=1)
+        self.commands.welcome()
 
         self.log_text = tk.Text(
-            log_frame,
-            height=4,
-            width=20,
-            bg=self.SURFACE_ALT,
-            fg=self.FG,
-            relief="flat",
-            font=("Consolas", 9),
-            padx=8,
-            pady=4,
-            state="disabled",
-            wrap="word",
+            stage, height=3, width=20, relief="flat", bd=0, highlightthickness=0,
+            state="disabled", wrap="word",
         )
-        self.log_text.grid(row=0, column=0, sticky="nsew")
-        log_scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_text.yview)
-        log_scroll.grid(row=0, column=1, sticky="ns")
-        self.log_text.configure(yscrollcommand=log_scroll.set)
 
-        self.log_text.tag_configure("info", foreground=self.FG)
-        self.log_text.tag_configure("success", foreground=self.SUCCESS)
-        self.log_text.tag_configure("warning", foreground=self.WARNING)
-        self.log_text.tag_configure("error", foreground=self.DANGER)
+    def _draw(self, _width: int, height: int) -> None:
+        theme = self._theme
+        scene = self.stage.begin(theme)
+        if theme.console:
+            self._draw_console(scene)
+        else:
+            self._draw_panel(scene, height)
+
+    def _draw_console(self, scene: look.Scene) -> None:
+        """A terminal window: small portraits as tabs, the console and the NAVI pane."""
+        stage, theme = self.stage, self._theme
+        stage.show_scene()
+        x, size = 10, EditionTab.SIZE // 2
+        for control in self.tabs:
+            active = control.edition.key == theme.key
+            name = control.edition.label.lower()
+            width = 46 + (stage.fonts["strong"].measure(name) if active else -10)
+            if active:
+                stage.create_rectangle(x, 5, x + width, TABS, fill=theme.sheet, outline="")
+                stage.write(x + 38, TABS // 2 + 2, name, "strong")
+            control.place((x + 6, 8, x + 6 + size, 8 + size))
+            x += width + 6
+        self._edition_label = stage.write(x + 10, TABS // 2 + 1, "", fill="#a8a8a8")
+        self.terminal.place((0, TABS + 4, scene.data[1], scene.height))
+        self.navi.place((scene.data[1], TABS, scene.width, scene.height))
+        stage.finish()
+
+    def _draw_panel(self, scene: look.Scene, height: int) -> None:
+        """Lay out the panel of the edition, from both ends towards the options list."""
+        stage, theme, fonts = self.stage, self._theme, self.stage.fonts
+        left, right = scene.data[0] + self.MARGIN, scene.data[1] - self.MARGIN
+        if theme.side == "left":
+            left += 14
+        else:
+            right -= 14
+
+        def label(x: int, y: int, text: str) -> int:
+            """Write a caption and return where its control starts."""
+            stage.write(x, y, text, fill=theme.muted)
+            return x + fonts["body"].measure(text) + 10
+
+        links = (left, 128, right - 104, 190)
+        log = (left, height - 56, right, height - 10)
+        action = (left, log[1] - 50, right, log[1] - 10)
+        folder_y = action[1] - 40
+        settings_y = folder_y - 62
+        folder = (left + fonts["body"].measure("Destino") + 12, folder_y, right - 220,
+                  folder_y + 30)
+        sections = ((112, "Links"), (246, "Opciones de descarga"), (settings_y - 16, "Ajustes"),
+                    (folder_y - 14, "Descarga"))
+        options = (left, 260, right, settings_y - 28)
+
+        for y, title in sections:
+            start = left + fonts["section"].measure(title) + 12
+            scene.paste(art.divider(theme, right - start), start, y - 7)
+        title_width = fonts["title"].measure("Descargador universal")
+        title = None
+        if theme.key == "rias":
+            # The portraits take 60 pixels each at the end of the same line.
+            limit = right - left - 60 * len(self.tabs) - 8
+            title = art.title_image("Descargador universal", theme, limit)
+        if title:
+            scene.paste(title, left - 10, 24 - title.height // 2)
+        scene.paste(art.title_mark(theme.key, title_width, theme), left, 38)
+        self.urls_text.configure(font=fonts["mono"])
+        self.output_entry.configure(font=fonts["body"])
+        self.log_text.configure(font=fonts["log"])
+        stage.embed(self.urls_text, links)
+        stage.embed(self.output_entry, folder)
+        stage.embed(self.log_text, log)
+        stage.show_scene()
+        stage.place_embedded()
+        for level, colour in (
+            ("info", theme.text), ("success", theme.success),
+            ("warning", theme.warning), ("error", theme.error),
+        ):
+            self.log_text.tag_configure(level, foreground=colour)
+        stage.after_idle(self.log_text.see, "end")
+
+        # Title, editions and status
+        if not title:
+            stage.write(left, 24, "Descargador universal", "title")
+        self._edition_label = stage.write(left, 60, "", "edition", theme.link)
+        self._name_edition(None)
+        size, gap = EditionTab.SIZE, 8
+        x = right - len(self.tabs) * (size + gap) + gap
+        for control in self.tabs:
+            control.place((x, 12, x + size, 12 + size))
+            x += size + gap
+        self.status.place((left, 72, right, 94))
+        for y, title in sections:
+            stage.write(left, y, title, "section", theme.link)
+
+        # Links
+        self.paste_btn.place((right - 94, 128, right, 156))
+        self.clear_btn.place((right - 94, 162, right, 190))
+        self.analyze_btn.place((left, 200, left + 116, 230))
+        x = label(left + 134, 214, "Sesión")
+        session_end = x + 160
+        self.session_combo.place((x, 201, session_end, 229))
+        x = right - self.playlist_check.width
+        self.playlist_check.place((x, 200, right, 230))
+        stage.write(session_end + 10, 214, stage.fit(
+            self.cookies_name_var.get(), "small", x - session_end - 22), "small", theme.muted)
+
+        self.options.place(options)
+
+        # Settings
+        top, bottom = settings_y, settings_y + 28
+        x = label(left, top + 13, "Video")
+        self.format_combo.place((x, top, x + 78, bottom))
+        x = label(x + 92, top + 13, "Audio")
+        self.audio_combo.place((x, top, x + 134, bottom))
+        x += 150
+        toggles = (self.metadata_check, self.thumbnail_check, self.subtitles_check)
+        spare = right - x - sum(toggle.width for toggle in toggles)
+        for toggle in toggles:
+            toggle.place((x, top, x + toggle.width, bottom))
+            x += toggle.width + max(6, spare // 2)
+
+        # Destination, actions and progress
+        label(left, folder_y + 14, "Destino")
+        self.browse_btn.place((right - 210, folder_y, right - 116, folder_y + 30))
+        self.open_dir_btn.place((right - 108, folder_y, right, folder_y + 30))
+        self.download_btn.place((left, action[1], left + 146, action[3]))
+        self.cancel_btn.place((left + 156, action[1] + 5, left + 246, action[3] - 5))
+        self.progress.place((left + 262, action[1] + 4, right, action[3] - 5))
+        stage.finish()
+
+    def _name_edition(self, theme: look.Theme | None) -> None:
+        """Name of the edition in use or, while pointing at a portrait, of that one."""
+        shown = theme or self._theme
+        text = f"{shown.label} Edition" + (f" · {shown.series}" if shown.series else "")
+        if self._theme.console and theme in (None, self._theme):
+            text = ""
+        self.stage.itemconfigure(self._edition_label, text=text)
+
+    def _navi_info(self) -> dict[str, Any]:
+        """Live data for the side pane of the console edition."""
+        moods = {"calm": "en espera", "busy": "trabajando", "happy": "listo", "worried": "revisar"}
+        minutes = int(time.monotonic() - self._started) // 60
+        hours, minutes = divmod(minutes, 60)
+        info: dict[str, Any] = {
+            "estado": moods[self.status.mood],
+            "links": str(len(self._get_urls())),
+            "opciones": str(sum(1 for _, choice in self._rows.values() if choice is not None)),
+            "elegidas": str(len(self._selected_downloads())),
+            "sesión": self.session_var.get().lower().rstrip("."),
+            "uptime": f"{hours} h {minutes} min" if hours else f"{minutes} min",
+            "yt-dlp": YTDLP_VERSION,
+            "ffmpeg": "ok" if self._has_ffmpeg else "no encontrado",
+        }
+        folder = Path(self.output_dir_var.get().strip() or _default_output_dir()).expanduser()
+        try:
+            disk = shutil.disk_usage(folder.anchor or folder)
+        except OSError:
+            info["espacio"] = "sin acceso"
+        else:
+            info["disco"] = round(disk.used / disk.total * 100)
+            info["espacio"] = f"{disk.free / 1024 ** 3:.1f} GiB libres"
+        return info
+
+    def _select_theme(self, key: str) -> None:
+        if key == self._theme.key:
+            return
+        self._theme = look.THEMES[key]
+        self._style_title_bar()
+        self.stage.focus_set()
+        self.stage.redraw()
+        self._persist_settings()
+
+    def _style_title_bar(self) -> None:
+        theme = self._theme
+        look.style_title_bar(self.root, TITLE_BAR if theme.console else theme.sheet, theme.light)
+
+    def _say(self, text: str, mood: str = "calm", console: str | None = None) -> None:
+        """Report the status; `console` is its wording for the console edition."""
+        self.status.say(text, mood)
+        if mood == "busy":
+            self.terminal.work(text)
+        elif self.terminal.live is not None:
+            self.terminal.work(None)
+            if console != "":
+                role = {"happy": "success", "worried": "warning"}.get(mood, "text")
+                self.terminal.print((console or text, role))
 
     def _on_links_modified(self, _event: Any = None) -> None:
         if self.urls_text.edit_modified():
@@ -559,17 +467,26 @@ class YTDownloaderApp:
         outdated = self._analyzed != self._inputs()
         if outdated != self._outdated:
             self._outdated = outdated
-            self.status_var.set(
+            self._say(
                 "Cambiaron los links o la sesión: vuelve a analizar."
                 if outdated
                 else "Análisis vigente."
             )
         self._refresh_controls()
 
+    def set_audio_quality(self, quality: str) -> None:
+        self.audio_quality_var.set(AUDIO_QUALITY_LABELS[quality])
+        self._persist_settings()
+
+    def select_session(self, name: str) -> None:
+        self.session_var.set(
+            {"archivo": SESSION_FILE, "firefox": SESSION_FIREFOX}.get(name, SESSION_NONE))
+        self._on_session_selected()
+
     def _on_container_selected(self, _event: Any = None) -> None:
         for iid, (analysis, choice) in self._rows.items():
             if choice is not None:
-                self.tree.item(iid, text=self._choice_label(analysis, choice))
+                self.options.set_text(iid, self._choice_label(analysis, choice))
         self._persist_settings()
 
     def _on_session_selected(self, _event: Any = None) -> None:
@@ -587,6 +504,7 @@ class YTDownloaderApp:
             Path(self._cookies_path).name if selected == SESSION_FILE else ""
         )
         self._last_session = selected
+        self.stage.redraw()
         self._on_setting_changed(persist=False)
 
     def _cookie_source(self) -> CookieSource:
@@ -641,8 +559,12 @@ class YTDownloaderApp:
 
     def _append_log(self, level: str, message: str) -> None:
         tag = level if level in {"info", "success", "warning", "error"} else "info"
+        if not (message.startswith("[download]") and "% of" in message):  # the bar shows it
+            self.terminal.print((message, "muted" if tag == "info" else tag))
         self.log_text.configure(state="normal")
-        self.log_text.insert("end", message + "\n", tag)
+        # No trailing newline: it would waste one of the few visible lines.
+        separator = "\n" if self.log_text.index("end-1c") != "1.0" else ""
+        self.log_text.insert("end", separator + message, tag)
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
 
@@ -667,7 +589,7 @@ class YTDownloaderApp:
         ):
             widget.configure(state=state)
         for combo in (self.format_combo, self.audio_combo, self.session_combo):
-            combo.configure(state="disabled" if busy else "readonly")
+            combo.configure(state=state)
         ready = not busy and not self._outdated and bool(self._rows) and bool(
             self._selected_downloads()
         )
@@ -676,25 +598,20 @@ class YTDownloaderApp:
 
     def _set_busy(self, busy: bool) -> None:
         self._worker_running = busy
+        self.progress.set_busy(busy)
         self._refresh_controls()
 
     def _set_indeterminate(self, active: bool) -> None:
-        if active and not self._progress_indeterminate:
-            self.progress_bar.configure(mode="indeterminate")
-            self.progress_bar.start(12)
-            self._progress_indeterminate = True
-        elif not active and self._progress_indeterminate:
-            self.progress_bar.stop()
-            self.progress_bar.configure(mode="determinate")
-            # The animation moves the shared variable; do not leave a stale value.
-            self.progress_var.set(0.0)
-            self._progress_indeterminate = False
+        if active != self._progress_indeterminate:
+            self._progress_indeterminate = active
+            self.progress.set_indeterminate(active)
 
     # --- Analysis ---------------------------------------------------------
 
     def _clear_results(self) -> None:
-        self.tree.delete(*self.tree.get_children())
+        self.options.clear()
         self._rows.clear()
+        self.commands.reset()
         self._analyzed = None
         self._outdated = False
 
@@ -716,9 +633,9 @@ class YTDownloaderApp:
         self._analyzing = True
         self._cancel_event = cancel = threading.Event()
         self._set_busy(True)
-        self.progress_var.set(0.0)
+        self.progress.set(0.0)
         self._set_indeterminate(True)
-        self.status_var.set(f"Analizando 1 de {len(urls)}...")
+        self._say(f"Analizando 1 de {len(urls)}...", "busy")
 
         def _on_log(level: str, msg: str) -> None:
             self._post(self._append_log, level, msg)
@@ -762,32 +679,29 @@ class YTDownloaderApp:
         if generation != self._generation:
             return
         if analysis is None:
-            self.tree.insert(
-                "", "end", text=f"✗ {url}", values=(error,), tags=("link", "failed")
-            )
+            self.options.insert("", url, error or "", "failed")
             self._append_log("error", f"{url}: {error}")
         else:
-            parent = self.tree.insert(
-                "",
-                "end",
-                text=f"{analysis.site} · {analysis.title}",
-                values=(f"{len(analysis.choices)} opciones",),
-                open=True,
-                tags=("link",),
+            parent = self.options.insert(
+                "", f"{analysis.site} · {analysis.title}",
+                f"{len(analysis.choices)} opciones", "link",
             )
             self._rows[parent] = (analysis, None)
+            numbered = []
             for choice in analysis.choices:
                 detail = choice.detail
                 if choice.recommended:
                     detail = f"Recomendada · {detail}" if detail else "Recomendada"
-                child = self.tree.insert(
-                    parent, "end", text=self._choice_label(analysis, choice), values=(detail,)
+                child = self.options.insert(
+                    parent, self._choice_label(analysis, choice), detail
                 )
                 self._rows[child] = (analysis, choice)
+                numbered.append((child, self._choice_label(analysis, choice), choice))
                 if choice.recommended:
-                    self.tree.selection_add(child)
+                    self.options.select(child)
+            self.commands.show_result(analysis, numbered)
         if position < total:
-            self.status_var.set(f"Analizando {position + 1} de {total}...")
+            self._say(f"Analizando {position + 1} de {total}...", "busy")
 
     def _finish_analysis(self, generation: int) -> None:
         if generation != self._generation:
@@ -797,17 +711,19 @@ class YTDownloaderApp:
         self._set_indeterminate(False)
         found = sum(1 for _, choice in self._rows.values() if choice is None)
         if found:
-            self.status_var.set("Elige las opciones y pulsa Descargar.")
+            self._say("Elige las opciones y pulsa Descargar.", "happy",
+                      self.commands.finished_text)
         else:
-            self.status_var.set("No se encontraron opciones de descarga.")
+            self._say("No se encontraron opciones de descarga.", "worried")
         self._set_busy(False)
         self._on_setting_changed(persist=False)
+        self.commands.analysis_ready()
 
     # --- Download ---------------------------------------------------------
 
     def _selected_downloads(self) -> list[tuple[MediaAnalysis, DownloadChoice]]:
         """Selected options in tree order; a selected link means its recommended option."""
-        selected = set(self.tree.selection())
+        selected = self.options.selection()
         downloads: list[tuple[MediaAnalysis, DownloadChoice]] = []
         seen: set[tuple[int, str]] = set()
         for iid, (analysis, choice) in self._rows.items():
@@ -846,8 +762,8 @@ class YTDownloaderApp:
         self._cancel_event = cancel = threading.Event()
         self._set_busy(True)
         self._set_indeterminate(False)
-        self.progress_var.set(0.0)
-        self.status_var.set("Iniciando descarga...")
+        self.progress.set(0.0)
+        self._say("Iniciando descarga...", "busy")
         self._append_log("info", f"Iniciando descarga hacia: {output_dir}")
 
         def _on_log(level: str, msg: str) -> None:
@@ -888,12 +804,12 @@ class YTDownloaderApp:
 
         if status == "postprocessing":
             self._set_indeterminate(True)
-            self.status_var.set(f"[{idx}/{total}] Procesando con ffmpeg...")
+            self._say(f"[{idx}/{total}] Procesando con ffmpeg...", "busy")
             return
 
         self._set_indeterminate(False)
         if percent is not None:
-            self.progress_var.set(percent)
+            self.progress.set(percent)
             pct_text = f"{percent:.1f}%"
         else:
             pct_text = "..."
@@ -907,10 +823,10 @@ class YTDownloaderApp:
             parts.append(f"ETA {eta_txt}")
 
         if status == "finished":
-            self.progress_var.set(100.0)
+            self.progress.set(100.0)
             parts = [f"[{idx}/{total}] 100% · Descargado"]
 
-        self.status_var.set(" · ".join(parts))
+        self._say(" · ".join(parts), "busy")
 
     def _cancel_work(self) -> None:
         if not self._cancel_event or self._cancel_event.is_set():
@@ -922,12 +838,12 @@ class YTDownloaderApp:
             self._analyzing = False
             self._clear_results()
             self._set_indeterminate(False)
-            self.status_var.set("Análisis cancelado.")
+            self._say("Análisis cancelado.")
             self._append_log("warning", "Análisis cancelado.")
             self._set_busy(False)
         else:
             self.cancel_btn.configure(state="disabled")
-            self.status_var.set("Cancelando descarga...")
+            self._say("Cancelando descarga...", "busy")
             self._append_log("warning", "Solicitud de cancelación enviada...")
 
     def _finish_download(self, results: list[DownloadResult], total: int) -> None:
@@ -938,13 +854,15 @@ class YTDownloaderApp:
 
         ok_count = sum(1 for r in results if r.success)
         if cancelled:
-            self.progress_var.set(0.0)
-            self.status_var.set(f"Descarga cancelada ({ok_count}/{total} completado(s)).")
+            self.progress.set(0.0)
+            self._say(f"Descarga cancelada ({ok_count}/{total} completado(s)).")
         elif ok_count == total:
-            self.progress_var.set(100.0)
-            self.status_var.set(f"Completado ({ok_count}/{total}).")
+            self.progress.set(100.0)
+            self._say(f"¡Completado! ({ok_count}/{total})", "happy")
         else:
-            self.status_var.set(f"Finalizado: {ok_count}/{total} completado(s).")
+            self._say(
+                f"Finalizado: {ok_count}/{total} completado(s). Mira el registro.", "worried"
+            )
 
     def _persist_settings(self) -> None:
         self._config.update(
@@ -956,6 +874,7 @@ class YTDownloaderApp:
                 "embed_metadata": self.metadata_var.get(),
                 "embed_thumbnail": self.thumbnail_var.get(),
                 "download_subtitles": self.subtitles_var.get(),
+                "theme": self._theme.key,
             }
         )
         _save_config(self._config)

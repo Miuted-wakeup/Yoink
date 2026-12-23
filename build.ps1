@@ -1,4 +1,7 @@
-﻿$ErrorActionPreference = "Stop"
+﻿# -GuiOnly rebuilds just the desktop executable.
+param([switch]$GuiOnly)
+
+$ErrorActionPreference = "Stop"
 
 $ProjectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PythonExe = Join-Path $ProjectDir ".venv\Scripts\python.exe"
@@ -36,15 +39,17 @@ try {
     )
 
     Write-Host "=== Compilando YTDownloader.exe (GUI) ==="
-    & $PythonExe @CommonArgs --windowed --name YTDownloader gui.py
+    & $PythonExe @CommonArgs --windowed --icon "assets\app.ico" --add-data "assets;assets" --hidden-import PIL._tkinter_finder --name YTDownloader gui.py
     if ($LASTEXITCODE -ne 0) {
         throw "Falló la compilación de YTDownloader.exe"
     }
 
-    Write-Host "=== Compilando ytdl.exe (CLI) ==="
-    & $PythonExe @CommonArgs --console --name ytdl downloader.py
-    if ($LASTEXITCODE -ne 0) {
-        throw "Falló la compilación de ytdl.exe"
+    if (-not $GuiOnly) {
+        Write-Host "=== Compilando ytdl.exe (CLI) ==="
+        & $PythonExe @CommonArgs --console --name ytdl downloader.py
+        if ($LASTEXITCODE -ne 0) {
+            throw "Falló la compilación de ytdl.exe"
+        }
     }
 
     Write-Host "`n=== Compilación completada ==="

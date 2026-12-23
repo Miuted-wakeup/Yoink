@@ -3,9 +3,9 @@ from PyInstaller.utils.hooks import collect_data_files
 from PyInstaller.utils.hooks import collect_submodules
 from PyInstaller.utils.hooks import collect_all
 
-datas = []
+datas = [('assets', 'assets')]
 binaries = []
-hiddenimports = []
+hiddenimports = ['PIL._tkinter_finder']
 datas += collect_data_files('certifi')
 hiddenimports += collect_submodules('gallery_dl')
 hiddenimports += collect_submodules('mutagen')
@@ -51,4 +51,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=['assets/app.ico'],
 )
