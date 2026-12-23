@@ -11,7 +11,7 @@ Usa `yt-dlp` (video y audio), `gallery-dl` (imágenes y galerías), las etiqueta
 
 ## Sitios y límites
 
-Probado con enlaces públicos de YouTube, X (Twitter), Instagram (videos), Pinterest, TikTok, Imgur, Facebook y Giphy. También pueden funcionar muchos otros sitios admitidos por `yt-dlp` o `gallery-dl`, y los enlaces directos a un archivo. No se garantiza ningún sitio:
+Pensado para publicaciones de YouTube, X (Twitter), Instagram, Pinterest, TikTok, Imgur, Facebook, Giphy y muchos otros sitios admitidos por `yt-dlp` o `gallery-dl`, además de enlaces directos a un archivo. No se garantiza ningún sitio:
 
 - Las fotos de Instagram, Reddit y cualquier contenido privado o restringido necesitan **tu propia sesión** (ver «Sesión y cookies»). No se evaden inicios de sesión ni protecciones DRM.
 - Los sitios cambian con frecuencia. Si un link deja de funcionar, actualiza los extractores: `.\.venv\Scripts\python.exe -m pip install -U yt-dlp gallery-dl` y recompila.
