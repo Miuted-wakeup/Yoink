@@ -40,7 +40,10 @@ MAX_NAME_LENGTH = 120
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {
     f"{prefix}{number}" for prefix in ("COM", "LPT") for number in range(1, 10)
 }
-_INTERMEDIATE = re.compile(r"(\.part(-Frag\d+)?|\.ytdl|\.temp\.\w+|\.f[\w-]+\.\w+)$", re.IGNORECASE)
+# Partial files and unmerged per-format streams such as "title.f137.mp4".
+_INTERMEDIATE = re.compile(
+    r"(\.part(-Frag\d+)?|\.ytdl|\.temp\.\w+|\.f(\d+|hls|dash|http)[\w=-]*\.\w+)$", re.IGNORECASE
+)
 _SUBTITLES = {".vtt", ".srt", ".ass"}
 
 

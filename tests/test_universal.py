@@ -153,6 +153,11 @@ class YtdlTests(TempDirTest):
         self.assertIn("height<=1920", core.build_ydl_opts(opts)["format"])
         self.assertEqual(self.names(), ["Clip.es.vtt", "Clip.mp4"])
 
+    def test_dotted_titles_are_not_mistaken_for_partial_streams(self):
+        analysis = analysis_of([self.video()], engine="ytdl")
+        self.run_fake(analysis, "video-1920", ["My.favorite.mp4", "a.f137.mp4"])
+        self.assertEqual(self.names(), ["My.favorite.mp4"])
+
     def test_subtitles_follow_a_renamed_video(self):
         (self.folder / "Clip.mp4").write_text("old")
         analysis = analysis_of([self.video()], engine="ytdl")
