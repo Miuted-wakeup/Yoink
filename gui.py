@@ -16,27 +16,13 @@ if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 from core import (
-    AUDIO_FORMATS,
     AUDIO_QUALITIES,
     VIDEO_FORMATS,
-    VIDEO_QUALITIES,
-    DownloadOptions,
     DownloadResult,
     detect_ffmpeg,
-    download_media,
-    get_available_qualities,
 )
-
-VIDEO_QUALITY_LABELS: dict[str, str] = {
-    "best": "best (Máxima)",
-    "2160": "2160p (4K)",
-    "1440": "1440p (2K)",
-    "1080": "1080p (Full HD)",
-    "720": "720p (HD)",
-    "480": "480p",
-    "360": "360p",
-    "240": "240p",
-}
+from media import AnalysisError, DownloadChoice, MediaAnalysis, clean_message
+from universal import CookieSource, UniversalOptions, analyze_url, download_choice
 
 AUDIO_QUALITY_LABELS: dict[str, str] = {
     "0": "0 (Mejor VBR)",
@@ -46,6 +32,11 @@ AUDIO_QUALITY_LABELS: dict[str, str] = {
     "128": "128 kbps",
     "96": "96 kbps",
 }
+
+SESSION_NONE = "Sin cookies"
+SESSION_FILE = "Archivo cookies.txt..."
+SESSION_FIREFOX = "Firefox"
+_CLOSE_WAIT_MS = 10_000
 
 
 def _get_config_path() -> Path:
@@ -62,10 +53,7 @@ def _default_output_dir() -> str:
 def _load_config() -> dict[str, Any]:
     defaults: dict[str, Any] = {
         "output_dir": _default_output_dir(),
-        "media_type": "video",
         "video_format": "mp4",
-        "audio_format": "mp3",
-        "video_quality": "best",
         "audio_quality": "0",
         "allow_playlist": False,
         "embed_metadata": False,
@@ -129,24 +117,28 @@ class YTDownloaderApp:
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("YT Downloader")
+        self.root.title("Descargador universal")
         self.root.geometry("760x720")
-        self.root.minsize(640, 580)
+        self.root.minsize(640, 660)
         self.root.configure(bg=self.BG)
 
         self._config = _load_config()
         self._cancel_event: threading.Event | None = None
+        self._worker: threading.Thread | None = None
         self._worker_running = False
+        self._analyzing = False
+        self._generation = 0
+        self._closed = False
         self._progress_indeterminate = False
 
-        self._video_label_to_val = {v: k for k, v in VIDEO_QUALITY_LABELS.items()}
+        # Analysis results, the inputs that produced them and the rows of the tree.
+        self._analyzed: tuple[Any, ...] | None = None
+        self._analyzed_cookies = CookieSource()
+        self._rows: dict[str, tuple[MediaAnalysis, DownloadChoice | None]] = {}
+        self._outdated = False
+
         self._audio_label_to_val = {v: k for k, v in AUDIO_QUALITY_LABELS.items()}
 
-        self.media_type_var = tk.StringVar(
-            value="audio" if self._config.get("media_type") == "audio" else "video"
-        )
-        self.format_var = tk.StringVar()
-        self.quality_var = tk.StringVar()
         self.output_dir_var = tk.StringVar(
             value=str(self._config.get("output_dir") or _default_output_dir())
         )
@@ -162,31 +154,31 @@ class YTDownloaderApp:
         self.subtitles_var = tk.BooleanVar(
             value=bool(self._config.get("download_subtitles", False))
         )
-        self.status_var = tk.StringVar(value="Listo para descargar.")
+        video_format = str(self._config.get("video_format") or "mp4")
+        self.format_var = tk.StringVar(
+            value=video_format if video_format in VIDEO_FORMATS else "mp4"
+        )
+        audio_quality = str(self._config.get("audio_quality") or "0")
+        self.audio_quality_var = tk.StringVar(
+            value=AUDIO_QUALITY_LABELS.get(audio_quality, AUDIO_QUALITY_LABELS["0"])
+        )
+        # The session is deliberately never persisted.
+        self.session_var = tk.StringVar(value=SESSION_NONE)
+        self.cookies_name_var = tk.StringVar()
+        self._cookies_path: str | None = None
+        self._last_session = SESSION_NONE
+        self.status_var = tk.StringVar(value="Pega un link y pulsa Analizar.")
         self.progress_var = tk.DoubleVar(value=0.0)
-
-        self._last_video_format = str(self._config.get("video_format") or "mp4")
-        if self._last_video_format not in VIDEO_FORMATS:
-            self._last_video_format = "mp4"
-        self._last_audio_format = str(self._config.get("audio_format") or "mp3")
-        if self._last_audio_format not in AUDIO_FORMATS:
-            self._last_audio_format = "mp3"
-        self._last_video_quality = str(self._config.get("video_quality") or "best")
-        if self._last_video_quality not in VIDEO_QUALITIES:
-            self._last_video_quality = "best"
-        self._last_audio_quality = str(self._config.get("audio_quality") or "0")
-        if self._last_audio_quality not in AUDIO_QUALITIES:
-            self._last_audio_quality = "0"
 
         self._configure_styles()
         self._build_ui()
-        self._sync_mode_controls(initial=True)
+        self._refresh_controls()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         if not detect_ffmpeg():
             self._append_log(
                 "warning",
-                "Aviso: no se detectó 'ffmpeg' en PATH. Es necesario para convertir audio (MP3/M4A/WAV/FLAC/OPUS) o combinar video de alta calidad.",
+                "Aviso: no se detectó 'ffmpeg' en PATH. Es necesario para convertir audio, imágenes o GIF y para combinar video de alta calidad.",
             )
 
     def _configure_styles(self) -> None:
@@ -301,6 +293,29 @@ class YTDownloaderApp:
         )
 
         style.configure(
+            "Treeview",
+            background=self.SURFACE_ALT,
+            fieldbackground=self.SURFACE_ALT,
+            foreground=self.FG,
+            bordercolor="#3b475d",
+            rowheight=24,
+        )
+        style.map(
+            "Treeview",
+            background=[("selected", self.ACCENT)],
+            foreground=[("selected", "#ffffff")],
+        )
+        style.configure(
+            "Treeview.Heading",
+            background=self.SURFACE,
+            foreground=self.MUTED,
+            bordercolor="#3b475d",
+        )
+        style.map("Treeview.Heading", background=[("active", self.SURFACE)])
+        self.root.option_add("*TCombobox*Listbox.background", self.SURFACE_ALT)
+        self.root.option_add("*TCombobox*Listbox.foreground", self.FG)
+
+        style.configure(
             "Horizontal.TProgressbar",
             troughcolor=self.SURFACE_ALT,
             background=self.ACCENT,
@@ -309,30 +324,28 @@ class YTDownloaderApp:
         )
 
     def _build_ui(self) -> None:
-        container = ttk.Frame(self.root, padding=14)
+        container = ttk.Frame(self.root, padding=12)
         container.pack(fill="both", expand=True)
         container.columnconfigure(0, weight=1)
-        container.rowconfigure(5, weight=1)
+        # Only the options list and the log shrink on small windows.
+        container.rowconfigure(2, weight=3, minsize=110)
+        container.rowconfigure(6, weight=1, minsize=70)
 
         # Header
         header = ttk.Frame(container)
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
-        ttk.Label(
-            header,
-            text="YT Downloader",
-            font=("Segoe UI", 15, "bold"),
-        ).pack(side="left")
-        ttk.Label(
-            header,
-            text="Video y Audio con yt-dlp + ffmpeg",
-            style="Muted.TLabel",
-        ).pack(side="right", pady=(4, 0))
-
-        # URLs section
-        urls_frame = ttk.Labelframe(
-            container, text="Links de YouTube (uno por línea)", style="Card.TLabelframe", padding=10
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        ttk.Label(header, text="Descargador universal", font=("Segoe UI", 15, "bold")).pack(
+            side="left"
         )
-        urls_frame.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        ttk.Label(header, text="Video, audio, imágenes y GIF", style="Muted.TLabel").pack(
+            side="right", pady=(4, 0)
+        )
+
+        # Links
+        urls_frame = ttk.Labelframe(
+            container, text="Links (uno por línea)", style="Card.TLabelframe", padding=8
+        )
+        urls_frame.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         urls_frame.columnconfigure(0, weight=1)
 
         text_wrap = ttk.Frame(urls_frame, style="Card.TFrame")
@@ -341,7 +354,8 @@ class YTDownloaderApp:
 
         self.urls_text = tk.Text(
             text_wrap,
-            height=4,
+            height=3,
+            width=20,
             bg=self.SURFACE_ALT,
             fg=self.FG,
             insertbackground=self.FG,
@@ -352,192 +366,170 @@ class YTDownloaderApp:
             wrap="none",
         )
         self.urls_text.grid(row=0, column=0, sticky="ew")
+        self.urls_text.bind("<<Modified>>", self._on_links_modified)
         urls_scroll = ttk.Scrollbar(text_wrap, orient="vertical", command=self.urls_text.yview)
         urls_scroll.grid(row=0, column=1, sticky="ns")
         self.urls_text.configure(yscrollcommand=urls_scroll.set)
 
         url_btns = ttk.Frame(urls_frame, style="Card.TFrame")
-        url_btns.grid(row=0, column=1, sticky="ns", padx=(10, 0))
+        url_btns.grid(row=0, column=1, sticky="ns", padx=(8, 0))
         self.paste_btn = ttk.Button(url_btns, text="Pegar", command=self._paste_url)
-        self.paste_btn.pack(fill="x", pady=(0, 6))
+        self.paste_btn.pack(fill="x", pady=(0, 4))
         self.clear_btn = ttk.Button(url_btns, text="Limpiar", command=self._clear_urls)
         self.clear_btn.pack(fill="x")
 
-        # Format & Quality section
-        opts_frame = ttk.Labelframe(
-            container, text="Formato y Calidad", style="Card.TLabelframe", padding=10
+        analyze_row = ttk.Frame(urls_frame, style="Card.TFrame")
+        analyze_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.analyze_btn = ttk.Button(
+            analyze_row, text="Analizar", style="Accent.TButton", command=self._start_analysis
         )
-        opts_frame.grid(row=2, column=0, sticky="ew", pady=(0, 10))
-        opts_frame.columnconfigure(1, weight=1)
-        opts_frame.columnconfigure(3, weight=1)
-
-        ttk.Label(opts_frame, text="Tipo:", style="Card.TLabel").grid(
-            row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 8)
-        )
-        mode_box = ttk.Frame(opts_frame, style="Card.TFrame")
-        mode_box.grid(row=0, column=1, sticky="w", pady=(0, 8))
-        ttk.Radiobutton(
-            mode_box,
-            text="Video",
-            value="video",
-            variable=self.media_type_var,
-            style="Card.TRadiobutton",
-            command=self._on_mode_changed,
-        ).pack(side="left", padx=(0, 14))
-        ttk.Radiobutton(
-            mode_box,
-            text="Audio",
-            value="audio",
-            variable=self.media_type_var,
-            style="Card.TRadiobutton",
-            command=self._on_mode_changed,
-        ).pack(side="left")
-
-        ttk.Label(opts_frame, text="Formato:", style="Card.TLabel").grid(
-            row=0, column=2, sticky="e", padx=(16, 8), pady=(0, 8)
-        )
-        self.format_combo = ttk.Combobox(
-            opts_frame,
-            textvariable=self.format_var,
+        self.analyze_btn.pack(side="left")
+        ttk.Label(analyze_row, text="Sesión:", style="Card.TLabel").pack(side="left", padx=(14, 6))
+        self.session_combo = ttk.Combobox(
+            analyze_row,
+            textvariable=self.session_var,
+            values=[SESSION_NONE, SESSION_FILE, SESSION_FIREFOX],
             state="readonly",
-            width=14,
+            width=21,
         )
-        self.format_combo.grid(row=0, column=3, sticky="w", pady=(0, 8))
-        self.format_combo.bind("<<ComboboxSelected>>", self._on_format_selected)
-
-        self.quality_label = ttk.Label(opts_frame, text="Calidad:", style="Card.TLabel")
-        self.quality_label.grid(row=1, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
-
-        quality_row = ttk.Frame(opts_frame, style="Card.TFrame")
-        quality_row.grid(row=1, column=1, columnspan=3, sticky="ew", pady=(0, 8))
-        quality_row.columnconfigure(0, weight=1)
-
-        self.quality_combo = ttk.Combobox(
-            quality_row,
-            textvariable=self.quality_var,
-            state="readonly",
-        )
-        self.quality_combo.grid(row=0, column=0, sticky="ew")
-        self.quality_combo.bind("<<ComboboxSelected>>", self._on_quality_selected)
-
-        self.detect_btn = ttk.Button(
-            quality_row,
-            text="Detectar calidades",
-            command=self._start_detect_qualities,
-        )
-        self.detect_btn.grid(row=0, column=1, padx=(8, 0))
-
-        # Additional checkboxes
-        checks_frame = ttk.Frame(opts_frame, style="Card.TFrame")
-        checks_frame.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(2, 0))
-        checks_frame.columnconfigure(0, weight=1)
-        checks_frame.columnconfigure(1, weight=1)
-
+        self.session_combo.pack(side="left")
+        self.session_combo.bind("<<ComboboxSelected>>", self._on_session_selected)
         self.playlist_check = ttk.Checkbutton(
-            checks_frame,
-            text="Descargar playlist completa",
+            analyze_row,
+            text="Playlist completa",
             variable=self.playlist_var,
             style="Card.TCheckbutton",
+            command=self._on_setting_changed,
         )
-        self.playlist_check.grid(row=0, column=0, sticky="w", pady=2)
+        self.playlist_check.pack(side="right")
+        ttk.Label(
+            analyze_row, textvariable=self.cookies_name_var, style="CardMuted.TLabel", width=1
+        ).pack(side="left", fill="x", expand=True, padx=6)
 
-        self.metadata_check = ttk.Checkbutton(
-            checks_frame,
-            text="Incrustar metadatos",
-            variable=self.metadata_var,
-            style="Card.TCheckbutton",
+        # Download options
+        tree_frame = ttk.Labelframe(
+            container, text="Opciones de descarga", style="Card.TLabelframe", padding=8
         )
-        self.metadata_check.grid(row=0, column=1, sticky="w", pady=2)
+        tree_frame.grid(row=2, column=0, sticky="nsew", pady=(0, 8))
+        tree_frame.columnconfigure(0, weight=1)
+        tree_frame.rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(
+            tree_frame, columns=("detail",), selectmode="extended", height=5
+        )
+        self.tree.heading("#0", text="Opción", anchor="w")
+        self.tree.heading("detail", text="Detalle", anchor="w")
+        self.tree.column("#0", width=360, stretch=True)
+        self.tree.column("detail", width=240, stretch=True)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        tree_scroll = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
+        tree_scroll.grid(row=0, column=1, sticky="ns")
+        self.tree.configure(yscrollcommand=tree_scroll.set)
+        self.tree.tag_configure("link", font=("Segoe UI", 10, "bold"))
+        self.tree.tag_configure("failed", foreground=self.DANGER)
+        self.tree.bind("<<TreeviewSelect>>", lambda _event: self._refresh_controls())
 
-        self.thumbnail_check = ttk.Checkbutton(
-            checks_frame,
-            text="Incrustar miniatura (portada)",
-            variable=self.thumbnail_var,
-            style="Card.TCheckbutton",
+        # Settings
+        settings = ttk.Labelframe(
+            container, text="Ajustes de video y audio", style="Card.TLabelframe", padding=8
         )
-        self.thumbnail_check.grid(row=1, column=0, sticky="w", pady=2)
+        settings.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        combos = ttk.Frame(settings, style="Card.TFrame")
+        combos.pack(fill="x")
+        ttk.Label(combos, text="Contenedor de video:", style="Card.TLabel").pack(side="left")
+        self.format_combo = ttk.Combobox(
+            combos,
+            textvariable=self.format_var,
+            values=list(VIDEO_FORMATS),
+            state="readonly",
+            width=8,
+        )
+        self.format_combo.pack(side="left", padx=(6, 18))
+        self.format_combo.bind("<<ComboboxSelected>>", self._on_container_selected)
+        ttk.Label(combos, text="Calidad de audio:", style="Card.TLabel").pack(side="left")
+        self.audio_combo = ttk.Combobox(
+            combos,
+            textvariable=self.audio_quality_var,
+            values=[AUDIO_QUALITY_LABELS[q] for q in AUDIO_QUALITIES],
+            state="readonly",
+            width=16,
+        )
+        self.audio_combo.pack(side="left", padx=(6, 0))
+        self.audio_combo.bind("<<ComboboxSelected>>", lambda _event: self._persist_settings())
 
-        self.subtitles_check = ttk.Checkbutton(
-            checks_frame,
-            text="Descargar subtítulos (es, en)",
-            variable=self.subtitles_var,
-            style="Card.TCheckbutton",
+        checks = ttk.Frame(settings, style="Card.TFrame")
+        checks.pack(fill="x", pady=(6, 0))
+        self.metadata_check, self.thumbnail_check, self.subtitles_check = (
+            ttk.Checkbutton(
+                checks,
+                text=text,
+                variable=variable,
+                style="Card.TCheckbutton",
+                command=self._persist_settings,
+            )
+            for text, variable in (
+                ("Incrustar metadatos", self.metadata_var),
+                ("Incrustar miniatura (portada)", self.thumbnail_var),
+                ("Subtítulos (es, en)", self.subtitles_var),
+            )
         )
-        self.subtitles_check.grid(row=1, column=1, sticky="w", pady=2)
+        for check in (self.metadata_check, self.thumbnail_check, self.subtitles_check):
+            check.pack(side="left", padx=(0, 14))
 
         # Destination folder
-        dest_frame = ttk.Labelframe(
-            container, text="Carpeta de destino", style="Card.TLabelframe", padding=10
-        )
-        dest_frame.grid(row=3, column=0, sticky="ew", pady=(0, 10))
-        dest_frame.columnconfigure(0, weight=1)
-
+        dest_frame = ttk.Frame(container)
+        dest_frame.grid(row=4, column=0, sticky="ew", pady=(0, 8))
+        dest_frame.columnconfigure(1, weight=1)
+        ttk.Label(dest_frame, text="Destino:").grid(row=0, column=0, padx=(0, 8))
         self.output_entry = ttk.Entry(dest_frame, textvariable=self.output_dir_var)
-        self.output_entry.grid(row=0, column=0, sticky="ew")
-
-        self.browse_btn = ttk.Button(
-            dest_frame, text="Examinar...", command=self._browse_folder
-        )
-        self.browse_btn.grid(row=0, column=1, padx=(8, 6))
-
-        self.open_dir_btn = ttk.Button(
-            dest_frame, text="Abrir carpeta", command=self._open_folder
-        )
-        self.open_dir_btn.grid(row=0, column=2)
+        self.output_entry.grid(row=0, column=1, sticky="ew")
+        self.browse_btn = ttk.Button(dest_frame, text="Examinar...", command=self._browse_folder)
+        self.browse_btn.grid(row=0, column=2, padx=(8, 6))
+        self.open_dir_btn = ttk.Button(dest_frame, text="Abrir carpeta", command=self._open_folder)
+        self.open_dir_btn.grid(row=0, column=3)
 
         # Action & Progress
         action_frame = ttk.Frame(container)
-        action_frame.grid(row=4, column=0, sticky="ew", pady=(0, 10))
-        action_frame.columnconfigure(0, weight=1)
-
-        btn_row = ttk.Frame(action_frame)
-        btn_row.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-
+        action_frame.grid(row=5, column=0, sticky="ew", pady=(0, 8))
+        action_frame.columnconfigure(2, weight=1)
         self.download_btn = ttk.Button(
-            btn_row,
-            text="Descargar",
-            style="Accent.TButton",
-            command=self._start_download,
+            action_frame, text="Descargar", style="Accent.TButton", command=self._start_download
         )
-        self.download_btn.pack(side="left")
-
+        self.download_btn.grid(row=0, column=0)
         self.cancel_btn = ttk.Button(
-            btn_row,
+            action_frame,
             text="Cancelar",
             style="Danger.TButton",
             state="disabled",
-            command=self._cancel_download,
+            command=self._cancel_work,
         )
-        self.cancel_btn.pack(side="left", padx=(8, 0))
-
-        self.status_label = ttk.Label(btn_row, textvariable=self.status_var, style="Muted.TLabel")
-        self.status_label.pack(side="right")
-
+        self.cancel_btn.grid(row=0, column=1, padx=(8, 12))
+        # width=1 lets a long status be clipped instead of widening the window.
+        ttk.Label(
+            action_frame, textvariable=self.status_var, style="Muted.TLabel", width=1
+        ).grid(row=0, column=2, sticky="ew")
         self.progress_bar = ttk.Progressbar(
-            action_frame,
-            variable=self.progress_var,
-            maximum=100.0,
-            mode="determinate",
+            action_frame, variable=self.progress_var, maximum=100.0, mode="determinate"
         )
-        self.progress_bar.grid(row=1, column=0, sticky="ew")
+        self.progress_bar.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(6, 0))
 
         # Log output
         log_frame = ttk.Labelframe(
-            container, text="Registro", style="Card.TLabelframe", padding=10
+            container, text="Registro", style="Card.TLabelframe", padding=8
         )
-        log_frame.grid(row=5, column=0, sticky="nsew")
+        log_frame.grid(row=6, column=0, sticky="nsew")
         log_frame.columnconfigure(0, weight=1)
         log_frame.rowconfigure(0, weight=1)
 
         self.log_text = tk.Text(
             log_frame,
-            height=9,
+            height=4,
+            width=20,
             bg=self.SURFACE_ALT,
             fg=self.FG,
             relief="flat",
             font=("Consolas", 9),
             padx=8,
-            pady=6,
+            pady=4,
             state="disabled",
             wrap="word",
         )
@@ -551,58 +543,60 @@ class YTDownloaderApp:
         self.log_text.tag_configure("warning", foreground=self.WARNING)
         self.log_text.tag_configure("error", foreground=self.DANGER)
 
-    def _on_mode_changed(self) -> None:
-        self._sync_mode_controls(initial=False)
+    def _on_links_modified(self, _event: Any = None) -> None:
+        if self.urls_text.edit_modified():
+            self.urls_text.edit_modified(False)
+            self._on_setting_changed(persist=False)
 
-    def _sync_mode_controls(self, *, initial: bool) -> None:
-        mode = self.media_type_var.get()
-        if mode == "audio":
-            self.format_combo.configure(values=list(AUDIO_FORMATS))
-            self.format_var.set(self._last_audio_format)
-            self.quality_label.configure(text="Calidad audio:")
-            audio_values = [AUDIO_QUALITY_LABELS[q] for q in AUDIO_QUALITIES]
-            self.quality_combo.configure(values=audio_values)
-            self.quality_var.set(
-                AUDIO_QUALITY_LABELS.get(self._last_audio_quality, AUDIO_QUALITY_LABELS["0"])
-            )
-            self.detect_btn.configure(state="disabled")
-            self.subtitles_check.configure(state="disabled")
-        else:
-            self.format_combo.configure(values=list(VIDEO_FORMATS))
-            self.format_var.set(self._last_video_format)
-            self.quality_label.configure(text="Calidad video:")
-            video_values = [VIDEO_QUALITY_LABELS[q] for q in VIDEO_QUALITIES]
-            self.quality_combo.configure(values=video_values)
-            self.quality_var.set(
-                VIDEO_QUALITY_LABELS.get(self._last_video_quality, VIDEO_QUALITY_LABELS["best"])
-            )
-            if not self._worker_running:
-                self.detect_btn.configure(state="normal")
-            self.subtitles_check.configure(state="normal")
-        if not initial:
+    def _on_setting_changed(self, persist: bool = True) -> None:
+        """Links, playlist mode and session define the analysis; changing them outdates it."""
+        if persist:
             self._persist_settings()
+        if self._analyzed is None or self._analyzing:
+            return
+        outdated = self._analyzed != self._inputs()
+        if outdated != self._outdated:
+            self._outdated = outdated
+            self.status_var.set(
+                "Cambiaron los links o la sesión: vuelve a analizar."
+                if outdated
+                else "Análisis vigente."
+            )
+        self._refresh_controls()
 
-    def _on_format_selected(self, _event: Any = None) -> None:
-        fmt = self.format_var.get()
-        if self.media_type_var.get() == "audio":
-            if fmt in AUDIO_FORMATS:
-                self._last_audio_format = fmt
-        else:
-            if fmt in VIDEO_FORMATS:
-                self._last_video_format = fmt
+    def _on_container_selected(self, _event: Any = None) -> None:
+        for iid, (analysis, choice) in self._rows.items():
+            if choice is not None:
+                self.tree.item(iid, text=self._choice_label(analysis, choice))
         self._persist_settings()
 
-    def _on_quality_selected(self, _event: Any = None) -> None:
-        label = self.quality_var.get()
-        if self.media_type_var.get() == "audio":
-            self._last_audio_quality = self._audio_label_to_val.get(label, "0")
-        else:
-            val = self._video_label_to_val.get(label)
-            if val is None and label.endswith("p"):
-                val = label[:-1]
-            if val in VIDEO_QUALITIES:
-                self._last_video_quality = val
-        self._persist_settings()
+    def _on_session_selected(self, _event: Any = None) -> None:
+        selected = self.session_var.get()
+        if selected == SESSION_FILE:
+            path = filedialog.askopenfilename(
+                title="Elegir archivo cookies.txt",
+                filetypes=[("Cookies (*.txt)", "*.txt"), ("Todos los archivos", "*.*")],
+            )
+            if not path:
+                self.session_var.set(self._last_session)
+                return
+            self._cookies_path = path
+        self.cookies_name_var.set(
+            Path(self._cookies_path).name if selected == SESSION_FILE else ""
+        )
+        self._last_session = selected
+        self._on_setting_changed(persist=False)
+
+    def _cookie_source(self) -> CookieSource:
+        selected = self.session_var.get()
+        if selected == SESSION_FILE and self._cookies_path:
+            return CookieSource("file", self._cookies_path)
+        if selected == SESSION_FIREFOX:
+            return CookieSource("firefox")
+        return CookieSource()
+
+    def _inputs(self) -> tuple[Any, ...]:
+        return (tuple(self._get_urls()), bool(self.playlist_var.get()), self._cookie_source())
 
     def _get_urls(self) -> list[str]:
         raw = self.urls_text.get("1.0", "end")
@@ -621,6 +615,7 @@ class YTDownloaderApp:
         else:
             self.urls_text.delete("1.0", "end")
             self.urls_text.insert("1.0", clip)
+        self._start_analysis()
 
     def _clear_urls(self) -> None:
         self.urls_text.delete("1.0", "end")
@@ -649,25 +644,37 @@ class YTDownloaderApp:
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
 
-    def _set_busy(self, busy: bool, *, cancellable: bool = True) -> None:
-        self._worker_running = busy
+    def _post(self, callback: Any, *args: Any) -> None:
+        """Run callback on the Tk thread; ignored once the window is closing."""
+
+        def _run() -> None:
+            if not self._closed:
+                callback(*args)
+
+        try:
+            self.root.after(0, _run)
+        except (RuntimeError, tk.TclError):
+            pass
+
+    def _refresh_controls(self) -> None:
+        busy = self._worker_running
         state = "disabled" if busy else "normal"
-        self.download_btn.configure(state=state)
-        self.paste_btn.configure(state=state)
-        self.clear_btn.configure(state=state)
-        self.browse_btn.configure(state=state)
-        self.format_combo.configure(state="disabled" if busy else "readonly")
-        self.quality_combo.configure(state="disabled" if busy else "readonly")
-        self.playlist_check.configure(state=state)
-        self.metadata_check.configure(state=state)
-        self.thumbnail_check.configure(state=state)
-        if self.media_type_var.get() == "audio":
-            self.detect_btn.configure(state="disabled")
-            self.subtitles_check.configure(state="disabled")
-        else:
-            self.detect_btn.configure(state=state)
-            self.subtitles_check.configure(state=state)
-        self.cancel_btn.configure(state="normal" if (busy and cancellable) else "disabled")
+        for widget in (
+            self.analyze_btn, self.paste_btn, self.clear_btn, self.browse_btn,
+            self.playlist_check, self.metadata_check, self.thumbnail_check, self.subtitles_check,
+        ):
+            widget.configure(state=state)
+        for combo in (self.format_combo, self.audio_combo, self.session_combo):
+            combo.configure(state="disabled" if busy else "readonly")
+        ready = not busy and not self._outdated and bool(self._rows) and bool(
+            self._selected_downloads()
+        )
+        self.download_btn.configure(state="normal" if ready else "disabled")
+        self.cancel_btn.configure(state="normal" if busy else "disabled")
+
+    def _set_busy(self, busy: bool) -> None:
+        self._worker_running = busy
+        self._refresh_controls()
 
     def _set_indeterminate(self, active: bool) -> None:
         if active and not self._progress_indeterminate:
@@ -679,122 +686,195 @@ class YTDownloaderApp:
             self.progress_bar.configure(mode="determinate")
             self._progress_indeterminate = False
 
-    def _start_detect_qualities(self) -> None:
+    # --- Analysis ---------------------------------------------------------
+
+    def _clear_results(self) -> None:
+        self.tree.delete(*self.tree.get_children())
+        self._rows.clear()
+        self._analyzed = None
+        self._outdated = False
+
+    def _start_analysis(self) -> None:
         if self._worker_running:
             return
         urls = self._get_urls()
         if not urls:
-            messagebox.showwarning("Faltan links", "Pega al menos un link de YouTube primero.")
+            messagebox.showwarning("Faltan links", "Pega al menos un link.")
             return
 
-        self._set_busy(True, cancellable=False)
+        self._clear_results()
+        inputs = self._inputs()
+        cookies = self._analyzed_cookies = inputs[2]
+        allow_playlist = inputs[1]
+        self._analyzed = inputs
+        self._generation += 1
+        generation = self._generation
+        self._analyzing = True
+        self._cancel_event = cancel = threading.Event()
+        self._set_busy(True)
+        self.progress_var.set(0.0)
         self._set_indeterminate(True)
-        self.status_var.set("Detectando calidades disponibles...")
-        self._append_log("info", f"Analizando calidades para {len(urls)} link(s)...")
+        self.status_var.set(f"Analizando 1 de {len(urls)}...")
 
-        allow_playlist = self.playlist_var.get()
+        def _on_log(level: str, msg: str) -> None:
+            self._post(self._append_log, level, msg)
 
         def _worker() -> None:
-            heights = get_available_qualities(urls, allow_playlist=allow_playlist)
-            self.root.after(0, lambda: self._finish_detect_qualities(heights))
+            for position, url in enumerate(urls, start=1):
+                if cancel.is_set():
+                    return
+                analysis, error = None, None
+                try:
+                    analysis = analyze_url(
+                        url, cookies=cookies, allow_playlist=allow_playlist, log_cb=_on_log
+                    )
+                except AnalysisError as exc:
+                    error = str(exc)
+                except Exception as exc:
+                    error = f"No se pudo analizar el link: {clean_message(str(exc))}"
+                self._post(
+                    self._add_result, generation, url, analysis, error, position, len(urls)
+                )
+            self._post(self._finish_analysis, generation)
 
-        threading.Thread(target=_worker, daemon=True).start()
+        self._worker = threading.Thread(target=_worker, daemon=True)
+        self._worker.start()
 
-    def _finish_detect_qualities(self, heights: list[int]) -> None:
-        self._set_indeterminate(False)
-        self.progress_var.set(0.0)
-        self._set_busy(False)
+    def _choice_label(self, analysis: MediaAnalysis, choice: DownloadChoice) -> str:
+        label = choice.label
+        if choice.target == "mp4" and analysis.items[choice.items[0]].engine == "ytdl":
+            label = label.replace("MP4", self.format_var.get().upper())
+        return label
 
-        supported = [str(h) for h in heights if str(h) in VIDEO_QUALITIES]
-        if supported:
-            labels = [VIDEO_QUALITY_LABELS["best"]] + [
-                VIDEO_QUALITY_LABELS.get(q, f"{q}p") for q in supported
-            ]
-            self.quality_combo.configure(values=labels)
-            self.quality_var.set(labels[0])
-            self._last_video_quality = "best"
-            summary = ", ".join(f"{h}p" for h in heights)
-            self.status_var.set(f"Calidades detectadas: {summary}")
-            self._append_log("success", f"Calidades detectadas: {summary}")
-        else:
-            self.status_var.set("No se detectaron calidades; usando lista estándar.")
-            self._append_log(
-                "warning",
-                "No se pudieron detectar resoluciones específicas; se mantiene la lista estándar.",
+    def _add_result(
+        self,
+        generation: int,
+        url: str,
+        analysis: MediaAnalysis | None,
+        error: str | None,
+        position: int,
+        total: int,
+    ) -> None:
+        if generation != self._generation:
+            return
+        if analysis is None:
+            self.tree.insert(
+                "", "end", text=f"✗ {url}", values=(error,), tags=("link", "failed")
             )
+            self._append_log("error", f"{url}: {error}")
+        else:
+            parent = self.tree.insert(
+                "",
+                "end",
+                text=f"{analysis.site} · {analysis.title}",
+                values=(f"{len(analysis.choices)} opciones",),
+                open=True,
+                tags=("link",),
+            )
+            self._rows[parent] = (analysis, None)
+            for choice in analysis.choices:
+                detail = choice.detail
+                if choice.recommended:
+                    detail = f"Recomendada · {detail}" if detail else "Recomendada"
+                child = self.tree.insert(
+                    parent, "end", text=self._choice_label(analysis, choice), values=(detail,)
+                )
+                self._rows[child] = (analysis, choice)
+                if choice.recommended:
+                    self.tree.selection_add(child)
+        if position < total:
+            self.status_var.set(f"Analizando {position + 1} de {total}...")
+
+    def _finish_analysis(self, generation: int) -> None:
+        if generation != self._generation:
+            return
+        self._analyzing = False
+        self._cancel_event = None
+        self._set_indeterminate(False)
+        found = sum(1 for _, choice in self._rows.values() if choice is None)
+        if found:
+            self.status_var.set("Elige las opciones y pulsa Descargar.")
+        else:
+            self.status_var.set("No se encontraron opciones de descarga.")
+        self._set_busy(False)
+        self._on_setting_changed(persist=False)
+
+    # --- Download ---------------------------------------------------------
+
+    def _selected_downloads(self) -> list[tuple[MediaAnalysis, DownloadChoice]]:
+        """Selected options in tree order; a selected link means its recommended option."""
+        selected = set(self.tree.selection())
+        downloads: list[tuple[MediaAnalysis, DownloadChoice]] = []
+        seen: set[tuple[int, str]] = set()
+        for iid, (analysis, choice) in self._rows.items():
+            if iid not in selected:
+                continue
+            choice = choice or analysis.recommended
+            key = (id(analysis), choice.id)
+            if key not in seen:
+                seen.add(key)
+                downloads.append((analysis, choice))
+        return downloads
 
     def _start_download(self) -> None:
-        if self._worker_running:
+        if self._worker_running or self._outdated:
             return
-        urls = self._get_urls()
-        if not urls:
-            messagebox.showwarning("Faltan links", "Pega al menos un link de YouTube.")
+        downloads = self._selected_downloads()
+        if not downloads:
+            messagebox.showwarning("Sin selección", "Elige al menos una opción de la lista.")
             return
-
         out_str = self.output_dir_var.get().strip()
         if not out_str:
             messagebox.showwarning("Carpeta inválida", "Selecciona una carpeta de destino.")
             return
 
         output_dir = Path(out_str).expanduser()
-        mode = self.media_type_var.get()
-        media_format = self.format_var.get()
-
-        if mode == "audio":
-            video_quality = "best"
-            audio_quality = self._audio_label_to_val.get(self.quality_var.get(), "0")
-        else:
-            q_label = self.quality_var.get()
-            video_quality = self._video_label_to_val.get(q_label, "best")
-            if video_quality == "best" and q_label.endswith("p"):
-                candidate = q_label[:-1]
-                if candidate in VIDEO_QUALITIES:
-                    video_quality = candidate
-            audio_quality = "0"
-
         self._persist_settings()
-
-        options = DownloadOptions(
-            urls=urls,
-            output_dir=output_dir,
-            media_format=media_format,
-            video_quality=video_quality,
-            audio_quality=audio_quality,
-            allow_playlist=self.playlist_var.get(),
+        options = UniversalOptions(
+            video_format=self.format_var.get(),
+            audio_quality=self._audio_label_to_val.get(self.audio_quality_var.get(), "0"),
             embed_metadata=self.metadata_var.get(),
             embed_thumbnail=self.thumbnail_var.get(),
-            download_subtitles=(False if mode == "audio" else self.subtitles_var.get()),
+            download_subtitles=self.subtitles_var.get(),
+            cookies=self._analyzed_cookies,
         )
 
-        self._cancel_event = threading.Event()
-        self._set_busy(True, cancellable=True)
+        self._cancel_event = cancel = threading.Event()
+        self._set_busy(True)
         self._set_indeterminate(False)
         self.progress_var.set(0.0)
         self.status_var.set("Iniciando descarga...")
-        self._append_log(
-            "info",
-            f"Iniciando descarga ({media_format}) hacia: {output_dir}",
-        )
-
-        def _on_progress(info: dict[str, Any]) -> None:
-            self.root.after(0, lambda data=info: self._handle_progress(data))
+        self._append_log("info", f"Iniciando descarga hacia: {output_dir}")
 
         def _on_log(level: str, msg: str) -> None:
-            self.root.after(0, lambda lv=level, text=msg: self._append_log(lv, text))
+            self._post(self._append_log, level, msg)
 
         def _worker() -> None:
-            try:
-                results = download_media(
-                    options,
-                    progress_cb=_on_progress,
-                    log_cb=_on_log,
-                    cancel_event=self._cancel_event,
-                )
-                self.root.after(0, lambda res=results: self._finish_download(res, None))
-            except Exception as exc:
-                self.root.after(0, lambda err=str(exc): self._finish_download([], err))
+            results: list[DownloadResult] = []
+            total = len(downloads)
+            for position, (analysis, choice) in enumerate(downloads, start=1):
+                if cancel.is_set():
+                    break
 
-        threading.Thread(target=_worker, daemon=True).start()
+                def _on_progress(info: dict[str, Any], position: int = position) -> None:
+                    if total > 1:
+                        info = {**info, "index": position, "total": total}
+                    self._post(self._handle_progress, info)
+
+                try:
+                    result = download_choice(
+                        analysis, choice, output_dir, options,
+                        progress_cb=_on_progress, log_cb=_on_log, cancel_event=cancel,
+                    )
+                except Exception as exc:
+                    error = clean_message(str(exc))
+                    _on_log("error", error)
+                    result = DownloadResult(url=analysis.url, success=False, error=error)
+                results.append(result)
+            self._post(self._finish_download, results, total)
+
+        self._worker = threading.Thread(target=_worker, daemon=True)
+        self._worker.start()
 
     def _handle_progress(self, info: dict[str, Any]) -> None:
         idx = info.get("index", 1)
@@ -828,53 +908,75 @@ class YTDownloaderApp:
 
         self.status_var.set(" · ".join(parts))
 
-    def _cancel_download(self) -> None:
-        if self._cancel_event and not self._cancel_event.is_set():
-            self._cancel_event.set()
+    def _cancel_work(self) -> None:
+        if not self._cancel_event or self._cancel_event.is_set():
+            return
+        self._cancel_event.set()
+        if self._analyzing:
+            # A running probe cannot be interrupted: discard whatever it returns later.
+            self._generation += 1
+            self._analyzing = False
+            self._clear_results()
+            self._set_indeterminate(False)
+            self.status_var.set("Análisis cancelado.")
+            self._append_log("warning", "Análisis cancelado.")
+            self._set_busy(False)
+        else:
             self.cancel_btn.configure(state="disabled")
             self.status_var.set("Cancelando descarga...")
             self._append_log("warning", "Solicitud de cancelación enviada...")
 
-    def _finish_download(self, results: list[DownloadResult], fatal_error: str | None) -> None:
+    def _finish_download(self, results: list[DownloadResult], total: int) -> None:
+        cancelled = bool(self._cancel_event and self._cancel_event.is_set())
+        self._cancel_event = None
         self._set_indeterminate(False)
         self._set_busy(False)
-        self._cancel_event = None
-
-        if fatal_error:
-            self.progress_var.set(0.0)
-            self.status_var.set("Error en la descarga.")
-            self._append_log("error", fatal_error)
-            messagebox.showerror("Error", fatal_error)
-            return
 
         ok_count = sum(1 for r in results if r.success)
-        total = len(results)
-        if ok_count == total and total > 0:
+        if cancelled:
+            self.progress_var.set(0.0)
+            self.status_var.set(f"Descarga cancelada ({ok_count}/{total} completado(s)).")
+        elif ok_count == total:
             self.progress_var.set(100.0)
             self.status_var.set(f"Completado ({ok_count}/{total}).")
         else:
             self.status_var.set(f"Finalizado: {ok_count}/{total} completado(s).")
 
     def _persist_settings(self) -> None:
-        data = {
-            "output_dir": self.output_dir_var.get().strip() or _default_output_dir(),
-            "media_type": self.media_type_var.get(),
-            "video_format": self._last_video_format,
-            "audio_format": self._last_audio_format,
-            "video_quality": self._last_video_quality,
-            "audio_quality": self._last_audio_quality,
-            "allow_playlist": self.playlist_var.get(),
-            "embed_metadata": self.metadata_var.get(),
-            "embed_thumbnail": self.thumbnail_var.get(),
-            "download_subtitles": self.subtitles_var.get(),
-        }
-        _save_config(data)
+        self._config.update(
+            {
+                "output_dir": self.output_dir_var.get().strip() or _default_output_dir(),
+                "video_format": self.format_var.get(),
+                "audio_quality": self._audio_label_to_val.get(self.audio_quality_var.get(), "0"),
+                "allow_playlist": self.playlist_var.get(),
+                "embed_metadata": self.metadata_var.get(),
+                "embed_thumbnail": self.thumbnail_var.get(),
+                "download_subtitles": self.subtitles_var.get(),
+            }
+        )
+        _save_config(self._config)
 
     def _on_close(self) -> None:
-        if self._worker_running and self._cancel_event:
-            self._cancel_event.set()
+        if self._closed:
+            return
         self._persist_settings()
-        self.root.destroy()
+        self._closed = True
+        self._set_indeterminate(False)
+        downloading = self._worker_running and not self._analyzing
+        if self._cancel_event:
+            self._cancel_event.set()
+        if downloading:
+            # Give the download a moment to stop and remove its staging folder.
+            self.root.withdraw()
+            self._await_worker(_CLOSE_WAIT_MS)
+        else:
+            self.root.destroy()
+
+    def _await_worker(self, remaining_ms: int) -> None:
+        if remaining_ms > 0 and self._worker and self._worker.is_alive():
+            self.root.after(100, self._await_worker, remaining_ms - 100)
+        else:
+            self.root.destroy()
 
 
 def main() -> None:
