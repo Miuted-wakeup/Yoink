@@ -16,6 +16,8 @@ try {
         "--onefile",
         "--collect-all", "yt_dlp",
         "--collect-all", "yt_dlp_ejs",
+        "--collect-all", "gallery_dl",
+        "--collect-submodules", "gallery_dl",
         "--collect-data", "certifi",
         "--collect-submodules", "mutagen",
         "--exclude-module", "numpy",
