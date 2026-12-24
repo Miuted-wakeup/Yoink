@@ -18,16 +18,18 @@ android {
         applicationId = "com.descargador"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
         ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
         release {
-            // Sideloaded for personal use: signed with the local debug key, no code shrinking.
+            // Sideloaded for personal use: signed with the local debug key.
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 

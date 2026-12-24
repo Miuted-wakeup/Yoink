@@ -25,6 +25,7 @@ class DownloadService : Service() {
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private lateinit var lock: PowerManager.WakeLock
     private var lastNotice = 0L
+    private var portrait: Pair<String, Icon>? = null
 
     @Volatile private var lastStart = 0
 
@@ -32,7 +33,6 @@ class DownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Engine.start(this)
         manager.createNotificationChannel(
             NotificationChannel(PROGRESS, "Descargas en curso", NotificationManager.IMPORTANCE_LOW)
         )
@@ -42,6 +42,7 @@ class DownloadService : Service() {
         )
         lock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "descargador:download").apply { setReferenceCounted(false) }
+        File(cacheDir, "jobs").deleteRecursively() // what was half done when the app was closed
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -86,6 +87,7 @@ class DownloadService : Service() {
         if (lock.isHeld) lock.release()
         pool.shutdown()
         super.onDestroy()
+        Rest.check()
     }
 
     // --- Work ---
@@ -175,8 +177,12 @@ class DownloadService : Service() {
         return Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_down)
             .setColor(edition.accent.toArgb())
-            .setLargeIcon(Icon.createWithBitmap(Pictures.avatar(this, edition, 192)))
+            .setLargeIcon(portrait(edition))
     }
+
+    /** Drawn once: a download changes its notification every second. */
+    private fun portrait(edition: Edition): Icon = portrait?.takeIf { it.first == edition.key }?.second
+        ?: Icon.createWithBitmap(Pictures.avatar(this, edition, 192)).also { portrait = edition.key to it }
 
     private fun open(action: String? = null) = PendingIntent.getActivity(
         this, 0, Intent(this, MainActivity::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
@@ -199,7 +205,7 @@ class DownloadService : Service() {
     private fun notifyProgress(job: Job, now: Boolean) {
         DownloadWidget.progress(this, now)
         val time = System.currentTimeMillis()
-        if (!now && time - lastNotice < 700) return
+        if (!now && time - lastNotice < 1000) return
         lastNotice = time
         manager.notify(ONGOING, progressNotice(job))
     }

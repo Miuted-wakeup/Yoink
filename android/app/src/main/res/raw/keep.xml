@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Resources of each edition, found by their name while the app runs. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@style/App_*,@layout/figure_*,@drawable/figure_*" />

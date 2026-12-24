@@ -96,6 +96,7 @@ fun SettingsPanel() = Drawer("Ajustes") {
     var update by remember { mutableStateOf("") }
     var restart by remember { mutableStateOf(false) }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        Rest.expecting = false
         if (uri != null) context.toast(Sessions.import(context, uri))
     }
     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -145,11 +146,14 @@ fun SettingsPanel() = Drawer("Ajustes") {
             }
         }
         Spacer(Modifier.height(6.u))
-        PlateButton("Importar cookies.txt", Modifier.fillMaxWidth().height(46.u)) { import.launch(arrayOf("text/plain", "application/octet-stream")) }
+        PlateButton("Importar cookies.txt", Modifier.fillMaxWidth().height(46.u)) {
+            Rest.expecting = true
+            import.launch(arrayOf("text/plain", "application/octet-stream"))
+        }
         Spacer(Modifier.height(16.u))
         Section("Versión")
         Label(
-            update.ifEmpty { "App ${context.appVersion} · motor ${Engine.version.ifEmpty { "…" }}. Actualiza el motor si un sitio deja de funcionar." },
+            update.ifEmpty { "App ${context.appVersion}${if (Settings.engine.isEmpty()) "" else " · motor ${Settings.engine}"}. Actualiza el motor si un sitio deja de funcionar." },
             Modifier.padding(vertical = 6.u), 14, edition.muted, lines = 3,
         )
         Row(Modifier.fillMaxWidth().height(46.u), Arrangement.spacedBy(10.u)) {

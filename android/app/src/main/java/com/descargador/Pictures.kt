@@ -4,20 +4,18 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.provider.Settings as SystemSettings
-import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -26,41 +24,33 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 
 /** Art exported from the desktop editions, kept in `assets/art`. */
 object Pictures {
-    private val cache = object : LruCache<String, ImageBitmap>(48 * 1024) {
-        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4 / 1024
-    }
-    private val strips = HashMap<String, List<ImageBitmap>>()
+    /** Only what some screen is using stays in memory. */
+    private val shown = HashMap<String, WeakReference<ImageBitmap>>()
 
-    fun cached(name: String): ImageBitmap? = cache.get(name)
+    fun cached(name: String): ImageBitmap? = synchronized(shown) { shown[name]?.get() }
 
-    fun load(context: Context, name: String): ImageBitmap? = cache.get(name) ?: runCatching {
-        decode(context, name).asImageBitmap().also { cache.put(name, it) }
+    /** For the screen: its pixels live only in the graphics memory, without a second copy in the app. */
+    fun load(context: Context, name: String): ImageBitmap? = cached(name) ?: runCatching {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.assets, "art/$name")) { decoder, _, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_HARDWARE
+        }.asImageBitmap().also { synchronized(shown) { shown[name] = WeakReference(it) } }
     }.getOrNull()
 
+    /** To draw it in another picture, for the widget and the notifications. */
     fun decode(context: Context, name: String): Bitmap =
         context.assets.open("art/$name").use { BitmapFactory.decodeStream(it) }
-
-    /** Frames of a horizontal strip, one of every [step]. */
-    fun strip(context: Context, name: String, frames: Int, step: Int = 1): List<ImageBitmap> = synchronized(strips) {
-        strips.getOrPut("$name/$step") {
-            val sheet = decode(context, name)
-            val width = sheet.width / frames
-            (0 until frames step step).map {
-                Bitmap.createBitmap(sheet, it * width, 0, width, sheet.height).asImageBitmap()
-            }
-        }
-    }
 
     private fun sprite(context: Context, edition: Edition): Bitmap {
         val sheet = decode(context, "sprite_${edition.key}.png")
@@ -115,41 +105,22 @@ fun Art(
     }
 }
 
-/** False when the user turned animations off in the phone. */
+/**
+ * Animated character: [name] has its [frames] in rows of [columns], one every [period]
+ * milliseconds. It is drawn without smoothing, so the pixels stay sharp, and in a layer of its own,
+ * so nothing else is drawn again when it moves.
+ */
 @Composable
-fun animated(): Boolean {
-    val resolver = LocalContext.current.contentResolver
-    return remember { SystemSettings.Global.getFloat(resolver, SystemSettings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
-}
-
-/** Number that grows every [period] milliseconds while the composable is visible. */
-@Composable
-fun ticker(period: Long): State<Int> {
-    val tick = remember { mutableIntStateOf(0) }
-    val moves = animated()
-    LaunchedEffect(period, moves) {
-        while (moves) {
-            delay(period)
-            tick.intValue++
-        }
-    }
-    return tick
-}
-
-/** Animated strip drawn without smoothing, so the pixels stay sharp. */
-@Composable
-fun Sprite(name: String, frames: Int, modifier: Modifier, period: Long = 140, step: Int = 1, smooth: Boolean = false) {
-    val context = LocalContext.current
-    val strip by produceState<List<ImageBitmap>>(emptyList(), name) {
-        value = withContext(Dispatchers.IO) { runCatching { Pictures.strip(context, name, frames, step) }.getOrDefault(emptyList()) }
-    }
-    val tick = ticker(period)
-    androidx.compose.foundation.layout.Box(modifier.drawBehind {
-        if (strip.isEmpty()) return@drawBehind
+fun Sprite(name: String, frames: Int, modifier: Modifier, period: Long = 140, smooth: Boolean = false, columns: Int = frames) {
+    val sheet = picture(name)
+    val frame by remember(frames, period) { derivedStateOf { (Clock.time / period % frames).toInt() } }
+    Spacer(modifier.graphicsLayer {}.drawBehind {
+        if (sheet == null) return@drawBehind
+        val width = sheet.width / columns
+        val height = sheet.height * columns / frames
         drawImage(
-            strip[tick.value % strip.size], IntOffset.Zero,
-            dstSize = IntSize(size.width.toInt(), size.height.toInt()),
-            filterQuality = if (smooth) FilterQuality.Low else FilterQuality.None,
+            sheet, IntOffset(frame % columns * width, frame / columns * height), IntSize(width, height), IntOffset.Zero,
+            IntSize(size.width.toInt(), size.height.toInt()), filterQuality = if (smooth) FilterQuality.Low else FilterQuality.None,
         )
     })
 }

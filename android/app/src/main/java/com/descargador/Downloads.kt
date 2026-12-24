@@ -52,7 +52,8 @@ class Job(val url: String, val preset: String, analysis: Analysis? = null, val s
         }
 
     private companion object {
-        val numbers = AtomicInteger()
+        /** It starts with the clock: the notices of other starts of the app, with their numbers, are still there. */
+        val numbers = AtomicInteger((System.currentTimeMillis() / 1000 % 1_000_000_000).toInt())
     }
 }
 
@@ -122,6 +123,13 @@ object Finder {
     var notice by mutableStateOf("")
         private set
     val chosen = mutableStateListOf<String>()
+
+    /** Something would be lost if the app closed now: a search, a link or options that are not a download yet. */
+    val waiting: Boolean
+        get() {
+            val url = analysis?.url ?: link
+            return busy || (url.isNotBlank() && message.isEmpty() && Downloads.jobs.none { it.url == url })
+        }
 
     private val main = Handler(Looper.getMainLooper())
     private var turn = 0

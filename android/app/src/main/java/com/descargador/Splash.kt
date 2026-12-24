@@ -15,10 +15,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** Without a layer of its own, which would keep 13 MB of graphics memory for the whole screen. */
+private fun Modifier.fade(value: () -> Float) = graphicsLayer {
+    alpha = value()
+    compositingStrategy = CompositingStrategy.ModulateAlpha
+}
 
 /** Loading screen: an object of the series fades in and out while the engine starts. */
 @Composable
@@ -38,11 +45,11 @@ fun Splash(onDone: () -> Unit) {
         onDone()
     }
     Box(
-        Modifier.fillMaxSize().graphicsLayer { alpha = cover.value }.background(edition.sheet)
+        Modifier.fillMaxSize().fade { cover.value }.background(edition.sheet)
             .pointerInput(Unit) {}, // nothing behind can be pressed meanwhile
         Alignment.Center,
     ) {
-        Column(Modifier.graphicsLayer { alpha = show.value }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fade { show.value }, horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier.size(400.u).graphicsLayer {
                     val size = .9f + .12f * move.value
@@ -56,7 +63,7 @@ fun Splash(onDone: () -> Unit) {
                 Alignment.Center,
             ) {
                 if (edition.console) {
-                    Sprite("glitch_lain.jpg", 48, Modifier.size(300.u, 325.u), 90, 2, true)
+                    Sprite("glitch_lain.webp", 24, Modifier.size(300.u, 325.u), 90, true, 6)
                     Box(Modifier.size(300.u, 325.u).scanlines(LocalUnit.current))
                 } else Art("splash_${edition.key}.webp", Modifier.fillMaxSize())
             }

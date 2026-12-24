@@ -31,6 +31,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
 
 /** Widget of the home screen: the character, what is being downloaded and a button for the copied link. */
@@ -46,17 +47,31 @@ open class DownloadWidget : AppWidgetProvider() {
     /** The system waits for the picture, so the process is not stopped before it is ready. */
     private fun paint(context: Context, ids: IntArray) {
         val pending = goAsync()
-        painter.execute {
+        later {
             History.check(context)
+            Settings.widgetScene = ""
             ids.forEach { draw(context, it) }
             pending.finish()
         }
+        Rest.check()
     }
 
     companion object {
         const val WIDE = 340f
         const val HIGH = 178f
         private val painter = Executors.newSingleThreadExecutor()
+        private val drawings = AtomicInteger()
+
+        /** There are pictures that have not reached the launcher yet. */
+        val busy get() = drawings.get() > 0
+
+        private fun later(work: () -> Unit) {
+            drawings.incrementAndGet()
+            painter.execute {
+                try { work() } finally { drawings.decrementAndGet() }
+            }
+        }
+
         private val kinds = listOf(DownloadWidget::class.java, SmallWidget::class.java)
 
         @Volatile private var last = 0L
@@ -66,12 +81,18 @@ open class DownloadWidget : AppWidgetProvider() {
             return kinds.flatMap { manager.getAppWidgetIds(ComponentName(context, it)).toList() }
         }
 
-        /** Draws every widget again: another edition, a download that ended or files that were deleted. */
+        /** Draws every widget again after another edition, a download that ended or files that were deleted. */
         fun refresh(context: Context) {
             val app = context.applicationContext
-            painter.execute {
+            later {
                 History.check(app)
-                all(app).forEach { draw(app, it) }
+                val manager = AppWidgetManager.getInstance(app)
+                val sizes = all(app).associateWith { size(app, manager.getAppWidgetOptions(it)) }
+                val scene = "${Settings.edition} ${app.appVersion} $sizes ${History.present.firstOrNull()?.uri} ${state()}"
+                if (sizes.isNotEmpty() && scene != Settings.widgetScene) {
+                    sizes.keys.forEach { draw(app, it) }
+                    Settings.widgetScene = scene
+                }
                 suggest(app)
             }
         }
@@ -82,9 +103,10 @@ open class DownloadWidget : AppWidgetProvider() {
             if (!important && now - last < 1000) return
             last = now
             val app = context.applicationContext
-            painter.execute {
+            later {
                 runCatching {
                     for (id in all(app)) {
+                        Settings.widgetScene = ""
                         val views = RemoteViews(app.packageName, R.layout.widget)
                         views.status(app, plan(app, id), state())
                         AppWidgetManager.getInstance(app).partiallyUpdateAppWidget(id, views)
@@ -101,7 +123,9 @@ open class DownloadWidget : AppWidgetProvider() {
         /** The menu of widgets shows the chosen edition. Android 15 allows it, a few times per hour. */
         private fun suggest(context: Context) {
             val sample = "${Settings.edition} ${context.appVersion}"
-            if (Build.VERSION.SDK_INT < 35 || Settings.widgetSample == sample) return
+            val hour = (System.currentTimeMillis() / 3_600_000).toInt()
+            if (Build.VERSION.SDK_INT < 35 || Settings.widgetSample == sample || Settings.widgetTried == hour) return
+            Settings.widgetTried = hour
             runCatching {
                 val shown = kinds.zip(listOf(WIDE, HIGH)).map { (kind, width) ->
                     val plan = WidgetPlan(edition(Settings.edition), width, HIGH, context.resources.displayMetrics.density)

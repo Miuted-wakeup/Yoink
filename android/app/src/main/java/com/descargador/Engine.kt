@@ -1,7 +1,11 @@
 package com.descargador
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -10,6 +14,7 @@ import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 data class Choice(
@@ -60,18 +65,29 @@ val Context.appVersion: String get() = packageManager.getPackageInfo(packageName
 val Analysis.duration
     get() = choices.firstNotNullOfOrNull { it.detail.substringAfterLast(" · ").takeIf { part -> ':' in part } }.orEmpty()
 
-/** The Python engine of the desktop program. Every call blocks: never use it on the main thread. */
+/**
+ * The Python engine of the desktop program. It starts with the first thing that needs it and not with
+ * the app: it takes 50 MB. Every call blocks: never use it on the main thread.
+ */
+@SuppressLint("StaticFieldLeak") // it is the application, which lives as long as this object
 object Engine {
+    private lateinit var app: Context
     private val started = AtomicBoolean()
     private val boot = CompletableFuture<PyObject>()
+    private val calls = AtomicInteger()
 
-    @Volatile var version = ""
+    /** Python is still working, so the app cannot leave. */
+    val busy get() = calls.get() > 0
+
+    var ready by mutableStateOf(false)
         private set
 
-    /** Called by the screens and the service, never by the widget: Python takes a while to start. */
-    fun start(context: Context) {
+    fun prepare(context: Context) {
+        app = context.applicationContext
+    }
+
+    private fun start() {
         if (!started.compareAndSet(false, true)) return
-        val app = context.applicationContext
         thread(name = "engine") {
             try {
                 if (!Python.isStarted()) Python.start(AndroidPlatform(app))
@@ -81,7 +97,8 @@ object Engine {
                 val versions = bridge.callAttr(
                     "setup", app.filesDir.path, app.applicationInfo.nativeLibraryDir, app.cacheDir.path, about,
                 ).toString()
-                version = JSONObject(versions).optString("yt-dlp")
+                Settings.engine = JSONObject(versions).optString("yt-dlp")
+                ready = true
                 boot.complete(bridge)
             } catch (error: Throwable) {
                 Journal.write(app, error)
@@ -91,9 +108,20 @@ object Engine {
     }
 
     private fun bridge(): PyObject = try {
+        start()
         boot.get()
     } catch (error: ExecutionException) {
         throw EngineError("El motor de descarga no pudo iniciar: ${error.cause?.message}")
+    }
+
+    private fun call(name: String, vararg arguments: Any): JSONObject {
+        calls.incrementAndGet()
+        try {
+            return JSONObject(bridge().callAttr(name, *arguments).toString())
+        } finally {
+            calls.decrementAndGet()
+            Rest.check()
+        }
     }
 
     /** The app has its own words for the errors that a session solves. */
@@ -109,7 +137,7 @@ object Engine {
 
     /** [job] is the number that [cancel] needs. */
     fun analyze(job: Int, url: String, cookies: String, playlist: Boolean, notice: (String) -> Unit): Analysis {
-        val data = JSONObject(bridge().callAttr("analyze", job, url, cookies, playlist, NoticeListener(notice)).toString())
+        val data = call("analyze", job, url, cookies, playlist, NoticeListener(notice))
         if (data.has("error")) throw failure(data, url)
         return Analysis(
             data.getInt("id"), data.getString("url"), data.getString("site"), data.getString("title"),
@@ -127,9 +155,7 @@ object Engine {
     fun download(
         job: Int, analysis: Analysis, choice: String, folder: String, options: JSONObject, listener: ProgressListener,
     ): Outcome {
-        val data = JSONObject(
-            bridge().callAttr("download", job, analysis.id, choice, folder, options.toString(), listener).toString()
-        )
+        val data = call("download", job, analysis.id, choice, folder, options.toString(), listener)
         val files = data.getJSONArray("files")
         if (files.length() == 0 && data.optBoolean("login")) throw failure(data, analysis.url)
         return Outcome(
@@ -143,10 +169,13 @@ object Engine {
 
     /** Message for the user after looking for newer extractors, and whether a restart is needed. */
     fun update(): Pair<String, Boolean> {
-        val data = JSONObject(bridge().callAttr("update").toString())
+        val data = call("update")
         return when {
             data.has("error") -> data.getString("error") to false
-            data.getBoolean("changed") -> "Actualizado a ${data.getString("version")}." to true
+            data.getBoolean("changed") -> {
+                Settings.engine = data.getString("version")
+                "Actualizado a ${data.getString("version")}." to true
+            }
             else -> "Ya tienes la última versión (${data.getString("version")})." to false
         }
     }

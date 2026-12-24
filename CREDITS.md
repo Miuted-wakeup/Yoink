@@ -23,4 +23,4 @@ Si eres autor de alguna imagen y prefieres que no esté aquí, abre un issue y s
 | [gallery-dl](https://github.com/mikf/gallery-dl) | Imágenes y galerías | GPL-2.0 |
 | [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) | ffmpeg, con las librerías que necesita, y QuickJS en Android | GPL-3.0 |
 | [Chaquopy](https://chaquo.com/chaquopy/) | Python en Android | MIT |
-| [Meslo LG (Nerd Fonts)](https://github.com/ryanoasis/nerd-fonts) | Letra de la consola en Android | Apache-2.0 |
+| [Meslo LG (Nerd Fonts)](https://github.com/ryanoasis/nerd-fonts) | Letra de la consola en Android, sin sus iconos | Apache-2.0 |

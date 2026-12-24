@@ -1,12 +1,7 @@
 package com.descargador
 
 import android.graphics.Typeface
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,12 +17,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -41,9 +36,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -218,18 +218,19 @@ fun consoleBar(percent: Float, cells: Int, muted: Color): AnnotatedString = buil
     append("]")
 }
 
+/** Place of the block that goes back and forth, from 0 to 1 in a second and a half. */
+private fun sweep() = 1 - abs(Clock.time % 3000 / 1500f - 1)
+
 /** Bar of a download; a block goes back and forth while the total is unknown. */
 @Composable
 fun Progress(percent: Float, modifier: Modifier = Modifier) {
     val edition = LocalEdition.current
     val unit = LocalUnit.current
-    val sweep = rememberInfiniteTransition(label = "sweep").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Reverse), label = "sweep",
-    )
+    if (percent < 0) Clock.Hold()
     if (edition.console) {
         val cells = 30
+        val start by remember { derivedStateOf { (sweep() * (cells - 5)).roundToInt() } }
         val text = if (percent >= 0) consoleBar(percent, cells, edition.muted) else buildAnnotatedString {
-            val start = (sweep.value * (cells - 5)).roundToInt()
             append("[")
             withStyle(SpanStyle(edition.muted)) { append("-".repeat(start)) }
             withStyle(SpanStyle(CONSOLE_BAR[0])) { append("■■■■■") }
@@ -239,12 +240,12 @@ fun Progress(percent: Float, modifier: Modifier = Modifier) {
         BasicText(text, modifier, textStyle(14, edition.text), maxLines = 1)
         return
     }
-    Box(modifier.fillMaxWidth().height(15.u).plate(edition.field, edition.line).drawWithCache {
+    Box(modifier.fillMaxWidth().height(15.u).graphicsLayer {}.plate(edition.field, edition.line).drawWithCache {
         val u = unit.toPx()
         val path = silhouette(edition.key, size, u, u * .5f)
         onDrawBehind {
             val block = size.width * .24f
-            val start = if (percent >= 0) 0f else sweep.value * (size.width - block)
+            val start = if (percent >= 0) 0f else sweep() * (size.width - block)
             val end = if (percent >= 0) size.width * percent.coerceIn(0f, 100f) / 100 else start + block
             clipRect(start, 0f, end, size.height) {
                 drawPath(path, edition.accent)
@@ -276,18 +277,28 @@ fun BoxScope.Panel(top: Dp) {
         }
         return
     }
-    Art(
-        "panel_${edition.key}.webp",
-        Modifier.offset(y = top - 310.u).wrapContentHeight(Alignment.Top, true).fillMaxWidth().height(1110.u),
-    )
+    val unit = LocalUnit.current
+    val art = picture("panel_${edition.key}.webp")?.asAndroidBitmap() ?: return
+    val damask = if (edition.key == "rias") picture("damask.webp")?.asAndroidBitmap() ?: return else null
+    Canvas(Modifier.fillMaxSize()) {
+        val start = top.toPx() - 310 * unit.toPx()
+        drawIntoCanvas {
+            val canvas = it.nativeCanvas
+            canvas.save()
+            canvas.translate(0f, start)
+            canvas.scale(size.width / 480, unit.toPx())
+            Scenery.panel(canvas, edition, art, damask, (size.height - start) / unit.toPx())
+            canvas.restore()
+        }
+    }
 }
 
 /** Decoration of the lower edge. */
 @Composable
 fun BoxScope.Foot() {
     val key = LocalEdition.current.key
-    val height = when (key) { "rias", "riyo", "schooldays" -> 268; "lain" -> 640; else -> return }
-    Art("foot_$key.webp", Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height.u))
+    val area = Scenery.FOOT[key] ?: return
+    Art("foot_$key.webp", Modifier.align(Alignment.BottomStart).offset(area.left.u).size(area.width().u, area.height().u))
 }
 
 /** Full-body sprite in front of the emblem of its series. */
@@ -295,17 +306,17 @@ fun BoxScope.Foot() {
 fun Mascot(modifier: Modifier = Modifier, scale: Float = 1f) {
     val edition = LocalEdition.current
     val (width, height) = when (edition.key) {
-        "rebecca" -> 299 to 176; "riyo", "schooldays" -> 243 to 176; "maka" -> 165 to 176; else -> 176 to 176
+        "rebecca" -> 299 to 66; "riyo", "schooldays" -> 243 to 176; "maka" -> 165 to 176; else -> 176 to 176
     }
     val apart = if (edition.key == "maka") 58 * scale else 0f
     Box(modifier.height((190 * scale).u)) {
         if (edition.console) {
-            Sprite("glitch_lain.jpg", 48, Modifier.align(Alignment.Center).size((150 * scale).u, (162 * scale).u), 240, 2, true)
+            Sprite("glitch_lain.webp", 24, Modifier.align(Alignment.Center).size((150 * scale).u, (162 * scale).u), 240, true, 6)
             return@Box
         }
         Art(
             "backdrop_${edition.key}.webp",
-            Modifier.align(Alignment.TopCenter).offset(x = -apart.u, y = ((if (edition.key == "rebecca") 2 else 4) * scale).u)
+            Modifier.align(Alignment.TopCenter).offset(x = -apart.u, y = ((if (edition.key == "rebecca") 112 else 4) * scale).u)
                 .size((width * scale).u, (height * scale).u),
         )
         val (w, h) = edition.figure

@@ -32,6 +32,12 @@ HERO = 460  # height of the artwork
 # Zoom, top of the crop and horizontal centre of each artwork.
 CROPS = {"rias": (1.75, 0, None), "riyo": (1, 0, None), "rebecca": (1.12, .06, None),
          "maka": (1.7, .02, .6), "schooldays": (1.04, 0, None)}
+# What is exported of each panel (first and last row) and of each decoration of the lower edge (left,
+# top, right and bottom), in units. The app paints the rest: a whole panel takes 13 MB of memory.
+PANEL_ROWS = {"rias": (254, 482), "riyo": (278, 332), "rebecca": (258, 358), "maka": (18, 352),
+              "schooldays": (102, 374)}
+FOOT_AREA = {"rias": (0, 16, 280, 268), "riyo": (252, 98, 480, 268), "schooldays": (0, 180, 86, 268),
+             "lain": (0, 274, 344, 640)}
 
 
 def px(value: float) -> int:
@@ -56,6 +62,10 @@ def prop(name: str, height: float, turn: float = 0) -> Image.Image:
 
 def dim(alpha: Image.Image, amount: float) -> Image.Image:
     return alpha.point(lambda value: min(255, round(value * amount)))
+
+
+def cut(picture: Image.Image, left: float, top: float, right: float, bottom: float) -> Image.Image:
+    return picture.crop((px(left), px(top), px(right), px(bottom)))
 
 
 class Board:
@@ -100,7 +110,7 @@ class Board:
 # --- Panels -----------------------------------------------------------------
 
 
-def damask(width: int, height: int) -> Image.Image:
+def damask_tile() -> Image.Image:
     size, c = 46, 23
     pen = HiPen(size, size)
     pen.line([(0, c), (c, 0), (size, c), (c, size), (0, c)], "#ffffff", .7)
@@ -111,7 +121,11 @@ def damask(width: int, height: int) -> Image.Image:
             b = a + side * .75
             pen.line(art.curve((c, c), (c + math.cos(b) * 9, c + math.sin(b) * 9), tip, 10),
                      "#ffffff", .7)
-    tile, cloth = pen.image().getchannel("A"), Image.new("L", (width, height))
+    return pen.image().getchannel("A")
+
+
+def damask(width: int, height: int) -> Image.Image:
+    tile, cloth = damask_tile(), Image.new("L", (width, height))
     for x in range(0, width, tile.width):
         for y in range(0, height, tile.height):
             cloth.paste(tile, (x, y))
@@ -261,7 +275,7 @@ def foot(key: str, theme: look.Theme) -> Image.Image | None:
         board.image.putalpha(fade)
     else:
         return None
-    return board.image
+    return cut(board.image, *FOOT_AREA[key])
 
 
 def title(key: str, theme: look.Theme) -> Image.Image:
@@ -333,7 +347,7 @@ def backdrop(key: str, theme: look.Theme) -> Image.Image:
         board.put(art._hazard(round(size * 1.7), 35, theme.accent, 17), 0, size - 35)
         code = art._barcode(88, 25, "#141414").resize((px(88), px(25)), Image.NEAREST)
         board.put(code, 0, size - 65)
-        return board.image
+        return cut(board.image, 0, 110, size * 1.7, size)
     return art.stain(px(size * 1.38), px(size), theme.accent if key == "riyo" else None)
 
 
@@ -358,9 +372,8 @@ def splash(key: str, theme: look.Theme) -> Image.Image:
         centre(art.stain(px(380), px(275)))
         centre(prop("knife", 380, 38), 0, .45)
     else:
-        with Image.open(art.ASSETS / "lain-glitch.jpg") as strip:
-            frame = strip.convert("RGB").crop((0, 0, strip.height, strip.height))
-        centre(frame.resize((px(300), px(300)), Image.LANCZOS))
+        frame = look.Film().frame(0)
+        centre(frame.resize((px(300) * frame.width // frame.height, px(300)), Image.LANCZOS))
     return board.image
 
 
@@ -377,9 +390,8 @@ def launcher(key: str, theme: look.Theme) -> Image.Image:
     """Full square of an adaptive icon: the launcher shows its central two thirds."""
     size = 432
     if key == "lain":
-        with Image.open(art.ASSETS / "lain-glitch.jpg") as strip:
-            picture = strip.convert("RGB").crop((0, 0, strip.height, strip.height))
-        x, y, side = .5, .5, picture.height
+        picture = look.Film().frame(0)
+        x, y, side = .54, .5, picture.height
     else:
         picture = look.artwork(key)
         x, y, share = FACES[key]
@@ -407,13 +419,12 @@ def save(picture: Image.Image, name: str, quality: int = 90) -> None:
 def animation(key: str) -> None:
     """Character of the widget. A launcher only animates lists of drawables inside a progress bar."""
     if key == "lain":
-        with Image.open(art.ASSETS / "lain-glitch.jpg") as strip:
-            width, count, period = strip.width // 48, 12, 260
-            frames = [strip.crop((n * width, 0, (n + 1) * width, strip.height)).resize((162, 175), Image.LANCZOS)
-                      for n in range(0, 48, 48 // count)]
+        film, count, period = look.Film(), 12, 260
+        frames = [film.frame(number).resize((162, 175), Image.LANCZOS)
+                  for number in range(0, len(film), len(film) // count)]
     else:
         name, count, _ = look.FIGURES[key]
-        frames, period = look.strip_frames(f"sprites/{name}.png", count), 140
+        frames, period = look.strip_frames(name, count), 140
     kind = "webp" if key == "lain" else "png"
     for number, frame in enumerate(frames):
         frame.save(RES / "drawable-nodpi" / f"figure_{key}_{number}.{kind}", quality=86, optimize=True)
@@ -432,12 +443,27 @@ def animation(key: str) -> None:
         "utf-8", newline="\n")
 
 
+def glitch() -> Image.Image:
+    """Half of the frames of Lain, in rows of six: some graphics chips do not take very wide pictures."""
+    film = look.Film()
+    width, height = film.frame(0).size
+    sheet = Image.new("RGB", (width * 6, height * 4))
+    for place in range(24):
+        sheet.paste(film.frame(place * 2), (place % 6 * width, place // 6 * height))
+    return sheet
+
+
 def export(key: str) -> None:
     theme = look.THEMES[key]
     if key in PANELS:
         board = Board(WIDTH, RISE + PANEL)
         PANELS[key](board, theme)
-        save(board.image, f"panel_{key}")
+        save(cut(board.image, 0, PANEL_ROWS[key][0], WIDTH, PANEL_ROWS[key][1]), f"panel_{key}")
+        if key == "rias":
+            tile = damask_tile()
+            pattern = Image.new("RGBA", tile.size, theme.accent)
+            pattern.putalpha(dim(tile, .1))
+            pattern.save(OUT / "damask.webp", lossless=True, exact=True)
         save(hero(key), f"hero_{key}", 88)
         save(title(key, theme), f"title_{key}")
         save(divider(key, theme), f"divider_{key}")
@@ -449,7 +475,7 @@ def export(key: str) -> None:
         name = look.FIGURES[key][0]
         shutil.copyfile(art.ASSETS / "sprites" / f"{name}.png", OUT / f"figure_{key}.png")
     else:
-        shutil.copyfile(art.ASSETS / "lain-glitch.jpg", OUT / "glitch_lain.jpg")
+        save(glitch(), "glitch_lain")
     picture = foot(key, theme)
     if picture:
         save(picture, f"foot_{key}")

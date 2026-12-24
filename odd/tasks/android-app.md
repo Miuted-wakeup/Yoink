@@ -43,6 +43,7 @@ Out of scope: Play Store publication, iOS, transcription.
 - [x] A16 Project split into `engine/`, `desktop/` and `android/`, ready for a repository
 - [x] A17 Failed downloads are kept with their reason and a retry button
 - [x] A18 Two defects found in the last reading: the app could close when it was opened, and deleted files were still offered
+- [x] A19 The app uses as little processor, memory and space as possible, with the same look (APK 1.4)
 
 ## Acceptance
 - Sharing a link asks for the format and the quality (or downloads directly, if chosen in the settings) without leaving the current app, and the file appears in the gallery.
@@ -67,7 +68,7 @@ Committed on `main` at the user's request, one commit per area.
 - A8 checks: full suite passed (79 tests, 13 new). Real downloads on the PC with the QuickJS version of the APK, natural and with forced 403, in every video and audio format; age-restricted video, playlist, two at once and cancellation. `bridge.setup` and video downloads also ran on Linux from a read-only working folder. NOT verified on Android itself.
 - A9 (user request): Riyo is a full-body figure (16 frames) with her giant scissors and her respirator. The user corrected the hair several times: spikes, a hanging ponytail, too many symmetric locks ("a butterfly"), locks of the same size ("tentacles") and locks too big. The final hair is traced cell by cell from the anime frame sent by the user, a little smaller than there. The body starts from the sprite of GiojoMugen and God of Mugen (see `CREDITS.md`); hair, mask, scissors, colours and animation were made for this project.
 - A10 (user request): Kotonoha was drawn from scratch (16 frames): long straight hair, violet eyes, school uniform with bow and pleated skirt, bloody kitchen knife with a glint and a falling drop.
-- A11 (user request): the first versions of A9 and A10 used pixels half the size of the others and broke the set. Riyo, Kotonoha, Rebecca and Lain were redrawn on the grid of Rias and Maka: big pixels (the strip is shown at 2x), one-cell black outline, four or five flat tones per material, small face with two-row eyes. Cells per frame: Riyo 85x63, Rebecca 70x53, Kotonoha 44x56; every portrait is a 26x26 drawing stored at 52x52. Rebecca keeps the pose of the sprite of yaomon17 and Lain the haircut of the portrait of 1X03. Rias and Maka were not touched.
+- A11 (user request): the first versions of A9 and A10 used pixels half the size of the others and broke the set. Riyo, Kotonoha, Rebecca and Lain were redrawn on the grid of Rias and Maka: big pixels (the strip is shown at 2x), one-cell black outline, four or five flat tones per material, small face with two-row eyes. Cells per frame: Riyo 85x63, Rebecca 70x53, Kotonoha 44x56; every portrait is a 26x26 drawing stored at 52x52. Rebecca keeps the pose of the sprite of yaomon17 (with a sadistic grin, asked for by the user) and Lain the haircut of the portrait of 1X03. Rias and Maka were not touched.
 - A9, A10 and A11 were seen in the desktop window and in the Compose screens rendered on the PC (home, share panel, edition buttons). APK 1.1 and `YTDownloader.exe` were rebuilt and contain the same sprite files as `desktop/assets/sprites/`. The three README pictures in `docs/` are up to date. The scripts that draw the sprites are kept in `preview/fuente-sprites/estilo-comun/` (ignored by Git).
 - A12 (user report with APK 1.1): YouTube said that the site asks for a session and YouTube was not in the list. Two causes: `Sessions.SITES` did not include it, and since mid-December 2026 YouTube rejects many networks with "Sign in to confirm you're not a bot", also for public videos (yt-dlp issues 18300 and 10128). The raw error of the phone is not known: the log only kept the translated message.
 - A12 change: YouTube is the first site of the list, with Google's page, the unmodified identity of the web view (as Metrolist and YTDLnis do) and `LOGIN_INFO` as proof of having signed in; the web view forgets the session after copying it, because YouTube renews the one of an open page. The engine recognises the blocked network, tries again through IPv4 and keeps what worked; the app says to change the network or sign in, with a retry button. The prepared player is kept (three files of 5 MB), which halves the wait of QuickJS. The log keeps the raw causes.
@@ -83,6 +84,24 @@ Committed on `main` at the user's request, one commit per area.
 - A18, deleted files: the list and the widget leave out what is no longer in the gallery (deleted, or in the trash of the phone), and show it again if it is restored. It is checked when the app comes to the front and when the widget is drawn.
 - A16: 88 tests passed after the split; `YTDownloader.exe`, `ytdl.exe` and the APK were rebuilt with the new build scripts.
 - A7, what was seen on the phone: engine, share panel (opened with a direct intent, not from the share menu), gallery, settings and Google's sign-in page. The final notification was read from the system. Still to confirm: share menu and icon change.
+- A19 (user request: no wasted memory or processor), measured on the phone (Xiaomi, 1220x2712 at 120 Hz) with the release package, 1.3 against 1.4:
+
+| | 1.3 | 1.4 |
+|---|---|---|
+| Opening | 275 ms | 215 ms |
+| Processor in the first 9 s | 5.1 s | 2.6 s |
+| On the screen, moving (percentage of one core) | 51 %, always | about 25 %, until 11 s after the last touch |
+| On the screen, at rest | 51 % | 0 % |
+| Memory on the screen | 203 MB | 97 MB (53 of them are the four window buffers) |
+| In the background | 169 MB and 4.5 % | no process |
+| APK | 86.9 MB | 66.6 MB |
+
+- A19, movement: `Clock` is the only clock of the characters and particles, 20 frames per second drawn together. It stops 11 s after the last touch. Not 10: the system frees the graphics that were not used in 10 s, but only if something is drawn.
+- A19, memory: Python (50 MB) starts with the first link and not with the app. `Rest` ends the process 3 s after leaving, because Python cannot be unloaded, unless something is pending: a download, a search, options without an answer, a sign-in or the file picker. Pictures live only in graphics memory while a screen uses them. The panels are cropped to their drawing (`tools/mobile_assets.py`) and `Scenery` paints the flat part; the numbers of both files go together. The fades of the loading screen use no layer of their own (18 MB).
+- A19, size: unused code and resources are removed from the release (`proguard-rules.pro`, `res/raw/keep.xml` for what is found by its name) and the console font lost its icons (2.9 to 0.4 MB, same drawing). The code keeps its names (0.3 MB), so the errors of the record can be read.
+- A19, consequences that had to be solved: the numbers of the downloads start with the clock, because the notice of a second download replaced the one of the first; the open panel is kept when the user comes back; the widgets are drawn again only if something changed.
+- A19 checks on the phone: the six editions and their widgets look the same; question panel (left open, answered, cancelled), slow download cancelled, failure and retry, sign-in page kept when leaving. With the release package: MP4 and GIF from another site, and MP3 from YouTube. No crashes and no files of the tests left. A YouTube video in MP4 was saved with the diagnostic build of this code; the three attempts with the release package were rejected by YouTube while looking for the video, after many requests of the same night.
+- What cannot be reduced here: ffmpeg is half of the APK (83 MB once unpacked) and the extractors of every site are 7 MB.
 
 ## Next step
 Confirm A12b, the widget in the launcher and the rest of A7. The public repository waits for the user's word; `transcribir.py` is tracked and would be published with it.

@@ -86,7 +86,7 @@ class WidgetPlan(val edition: Edition, width: Float, height: Float, density: Flo
 
 /** Draws the widget with the art of the app; a launcher only receives finished pictures. */
 object WidgetArt {
-    private const val ART = 2.5f // pixels per unit of the exported art
+    private const val ART = Scenery.ART
     private const val CORNER = 60
     private const val TILE = 120
 
@@ -131,15 +131,20 @@ object WidgetArt {
         val zoom = if (plan.small) .75f else plan.w / 480
         val start = if (plan.small && (key == "rias" || key == "riyo")) -60f else 0f
         // The panel of the app has its border 310 units below its top.
-        if (plan.strip) piece(context, canvas, "panel_$key.webp", RectF(0f, 0f, plan.w, plan.h), 0f, -400 * zoom, zoom)
-        else {
-            val top = line - 310 * zoom
-            piece(context, canvas, "panel_$key.webp", RectF(0f, max(0f, top), plan.w, plan.h), start, top, zoom)
+        val top = if (plan.strip) -400 * zoom else line - 310 * zoom
+        canvas.save()
+        canvas.translate(start, top)
+        canvas.scale(zoom, zoom)
+        val damask = if (key == "rias") Pictures.decode(context, "damask.webp") else null
+        Scenery.panel(canvas, plan.edition, Pictures.decode(context, "panel_$key.webp"), damask, (plan.h - top) / zoom)
+        canvas.restore()
+        if (!plan.strip) {
             if (!plan.small && key in setOf("rias", "riyo", "schooldays")) {
                 // Its drawing starts higher than there is room for, so it comes in softly.
                 val area = RectF(0f, line + 20, plan.w, plan.h)
                 canvas.saveLayer(area, null)
-                piece(context, canvas, "foot_$key.webp", area, 0f, plan.h - 268 * zoom, zoom)
+                val foot = Scenery.FOOT.getValue(key)
+                piece(context, canvas, "foot_$key.webp", area, foot.left * zoom, plan.h + foot.top * zoom, zoom)
                 canvas.drawRect(area, Paint().apply {
                     shader = LinearGradient(0f, area.top, 0f, area.top + 60, 0, Color.Black.toArgb(), Shader.TileMode.CLAMP)
                     xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
@@ -161,7 +166,7 @@ object WidgetArt {
     /** Dark screen with the monitors of the series behind the text. */
     private fun terminal(context: Context, canvas: Canvas, plan: WidgetPlan) {
         val zoom = max(plan.w / 480, plan.h / 340)
-        piece(context, canvas, "foot_lain.webp", RectF(0f, 0f, plan.w, plan.h), 0f, -285 * zoom, zoom)
+        piece(context, canvas, "foot_lain.webp", RectF(0f, 0f, plan.w, plan.h), 0f, (640 + Scenery.FOOT.getValue("lain").top - 285) * zoom, zoom)
         val dark = Paint().apply { color = Color.Black.copy(alpha = .2f).toArgb() }
         var y = 0f
         while (y < plan.h) {

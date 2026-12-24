@@ -14,5 +14,7 @@ class App : Application() {
         History.load(this)
         Failures.load(this)
         Downloads.prepare()
+        Engine.prepare(this)
+        registerActivityLifecycleCallbacks(Rest)
     }
 }

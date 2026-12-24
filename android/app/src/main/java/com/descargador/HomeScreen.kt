@@ -25,26 +25,23 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.coerceIn
-import kotlinx.coroutines.delay
 import kotlin.random.Random
 
 const val MARGIN = 24
@@ -136,7 +133,7 @@ private fun Results(modifier: Modifier) {
             Mascot(Modifier.fillMaxWidth())
             when {
                 Finder.busy -> {
-                    Label(if (Engine.version.isEmpty()) "Preparando el motor…" else "Buscando opciones…", color = edition.muted)
+                    Label(if (!Engine.ready) "Preparando el motor…" else "Buscando opciones…", color = edition.muted)
                     Spacer(Modifier.height(12.u))
                     Progress(-1f, Modifier.width(260.u))
                 }
@@ -222,7 +219,7 @@ fun JobProgress(job: Job, others: Int = 0) {
 @Composable
 private fun Particles(modifier: Modifier) {
     val edition = LocalEdition.current
-    if (!animated() || edition.particles.isEmpty()) return
+    if (edition.particles.isEmpty()) return
     class Spark(val colour: Color, var x: Float, var y: Float, val depth: Float, val drift: Float)
 
     val unit = LocalUnit.current
@@ -230,17 +227,10 @@ private fun Particles(modifier: Modifier) {
     val sparks = remember(edition.key) {
         List(14) { Spark(edition.particles.random(random), random.nextFloat(), random.nextFloat(), .5f + random.nextFloat() / 2, random.nextFloat() * 18 - 9) }
     }
-    var frame by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(edition.key) {
-        while (true) {
-            withFrameNanos { frame = it }
-            delay(24) // about 30 images per second are enough
-        }
-    }
     val last = remember { longArrayOf(0) }
-    Canvas(modifier) {
-        val now = frame
-        val elapsed = if (last[0] == 0L) 0f else ((now - last[0]) / 1e9f).coerceIn(0f, .1f)
+    Canvas(modifier.graphicsLayer {}) {
+        val now = Clock.time
+        val elapsed = if (last[0] == 0L) 0f else ((now - last[0]) / 1000f).coerceIn(0f, .1f)
         last[0] = now
         val u = unit.toPx()
         for (spark in sparks) {

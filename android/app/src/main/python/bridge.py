@@ -69,6 +69,9 @@ def _unpack_libraries(native: Path, files: Path) -> Path:
 def _link_programs(native: Path, files: Path) -> Path:
     """Give the programs their usual names, so the engine finds them on PATH."""
     folder = files / "bin"
+    mark = folder / "stamp"  # see _check_programs
+    if mark.is_file() and mark.read_text() == str(native):
+        return folder
     shutil.rmtree(folder, ignore_errors=True)  # the native folder moves with every update
     folder.mkdir(parents=True)
     for name in ("ffmpeg", "ffprobe", "qjs"):
@@ -76,8 +79,12 @@ def _link_programs(native: Path, files: Path) -> Path:
     return folder
 
 
-def _check_programs() -> None:
-    """Leave in the record why a program does not start; yt-dlp only says that it is missing."""
+def _check_programs(mark: Path, native: str) -> None:
+    """Leave in the record why a program does not start; yt-dlp only says that it is missing.
+
+    Once they have started, they are not tried again until the app is updated.
+    """
+    fine = True
     for name, option in (("ffmpeg", "-version"), ("ffprobe", "-version"), ("qjs", "--help")):
         try:
             result = subprocess.run(
@@ -87,7 +94,10 @@ def _check_programs() -> None:
         except (OSError, subprocess.SubprocessError) as exc:
             broken, output = True, str(exc)
         if broken:
+            fine = False
             log("error", f"{name} does not start: {output[:600]}")
+    if fine:
+        mark.write_text(native)
 
 
 def _use_updates(files: Path) -> None:
@@ -145,7 +155,9 @@ def setup(files_dir: str, native_dir: str, cache_dir: str, about: str) -> str:
 
     found = versions()
     log("info", f"{about} · {found}")
-    threading.Thread(target=_check_programs, name="programs").start()
+    mark = _files / "bin" / "stamp"
+    if not mark.is_file():
+        threading.Thread(target=_check_programs, args=(mark, native_dir), name="programs").start()
     return found
 
 
@@ -243,7 +255,7 @@ def download(job: int, number: int, choice_id: str, folder: str, settings: str, 
 
     def progress(info: dict[str, Any]) -> None:
         now, status = time.monotonic(), str(info.get("status") or "")
-        if status == last[1] and now - last[0] < 0.15:
+        if status == last[1] and now - last[0] < 0.25:
             return
         last[:] = [now, status]
         value = lambda key: float(info[key]) if info.get(key) is not None else -1.0  # noqa: E731

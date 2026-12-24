@@ -43,10 +43,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(resources.getIdentifier("App_${edition(Settings.edition).key}", "style", packageName))
         super.onCreate(savedInstanceState)
-        Engine.start(this)
         paintBars(edition(Settings.edition))
         thread { Identity.publishShortcuts(this, (EDITIONS.firstOrNull { Identity.isCurrent(this, it.key) } ?: EDITIONS.first()).key) }
-        if (savedInstanceState == null) readShortcut(intent)
+        if (savedInstanceState == null) readShortcut(intent) else {
+            greeted = true
+            savedInstanceState.getString(PANEL)?.let { Overlays.current = Overlay.valueOf(it) }
+        }
         setContent {
             val edition = edition(Settings.edition)
             Box(Modifier.fillMaxSize()) {
@@ -73,6 +75,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PANEL, Overlays.current.name)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -102,8 +109,11 @@ class MainActivity : ComponentActivity() {
     /** Files can be deleted in the gallery while the app is not in front. */
     override fun onStart() {
         super.onStart()
+        Clock.wake()
         DownloadWidget.refresh(this)
     }
+
+    override fun onUserInteraction() = Clock.wake()
 
     override fun onStop() {
         super.onStop()
@@ -137,8 +147,9 @@ class MainActivity : ComponentActivity() {
         const val ACTION_PASTE = "com.descargador.PASTE"
         const val ACTION_DOWNLOADS = "com.descargador.DOWNLOADS"
         const val PRESET = "preset"
+        private const val PANEL = "panel"
 
-        /** The loading screen is shown once per start of the process. */
+        /** The loading screen is shown when the app is opened, not when the user comes back to it. */
         private var greeted by mutableStateOf(false)
     }
 }

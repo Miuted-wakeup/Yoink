@@ -261,7 +261,7 @@ fun ConsoleScreen(onSelect: (Edition) -> Unit) {
                     }
                     if (Finder.busy) item {
                         Column {
-                            Label(if (Engine.version.isEmpty()) "iniciando motor" else "analizando", color = edition.muted, size = 15)
+                            Label(if (!Engine.ready) "iniciando motor" else "analizando", color = edition.muted, size = 15)
                             Progress(-1f)
                         }
                     }
@@ -328,7 +328,7 @@ private fun Navi(modifier: Modifier) {
                 drawLine(Tone.BRIGHT.colour, Offset(x, y), Offset(x, y + inwards.y), 2.4f * n)
             }
         }.padding(5.u)) {
-            Sprite("glitch_lain.jpg", 48, Modifier.fillMaxSize().scanlines(unit), 240, 2, true)
+            Sprite("glitch_lain.webp", 24, Modifier.fillMaxSize().scanlines(unit), 240, true, 6)
         }
         Spacer(Modifier.height(6.u))
         Label("NAVI", size = 13.5f, color = Tone.QUIET.colour)

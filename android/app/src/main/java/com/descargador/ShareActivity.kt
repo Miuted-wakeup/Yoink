@@ -67,7 +67,6 @@ class ShareActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Engine.start(this)
         val clear = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.dark(clear), SystemBarStyle.dark(clear))
         if (Build.VERSION.SDK_INT >= 31) {
@@ -80,9 +79,21 @@ class ShareActivity : ComponentActivity() {
         setContent { EditionTheme(edition(Settings.edition)) { Sheet() } }
     }
 
+    override fun onStart() {
+        super.onStart()
+        Clock.wake()
+    }
+
+    override fun onUserInteraction() = Clock.wake()
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(ASKING, asking && job == null)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) Finder.clear() // nobody will choose any more among the options of this link
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -28,6 +28,7 @@ class Saved<T : Any>(private val key: String, initial: T) {
     operator fun getValue(owner: Any?, property: KProperty<*>): T = current
 
     operator fun setValue(owner: Any?, property: KProperty<*>, value: T) {
+        if (value == current) return
         current = value
         val editor = store.edit()
         when (value) {
@@ -53,6 +54,10 @@ object Settings {
             recent = value.distinct().joinToString(",")
         }
     var widgetSample by Saved("widget_sample", "") // edition and version that the menu of widgets shows
+    var widgetScene by Saved("widget_scene", "") // what the widgets show, so they are not drawn twice
+    var widgetTried by Saved("widget_tried", 0) // hour of the last attempt to change it
+    var shortcuts by Saved("shortcuts", "") // edition and version of the direct shortcuts
+    var engine by Saved("engine", "") // version of the extractors, known since the first use
     var shareLimit by Saved("limit", 1080) // shorter side of the video; 0 for the best one
     var videoFormat by Saved("video", "mp4")
     var audioQuality by Saved("audio", "0")
