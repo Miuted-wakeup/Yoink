@@ -46,7 +46,10 @@ class MainActivity : ComponentActivity() {
         Engine.start(this)
         paintBars(edition(Settings.edition))
         thread { Identity.publishShortcuts(this, (EDITIONS.firstOrNull { Identity.isCurrent(this, it.key) } ?: EDITIONS.first()).key) }
-        if (savedInstanceState == null) readShortcut(intent)
+        if (savedInstanceState == null) {
+            readShortcut(intent)
+            DownloadWidget.refresh(this)
+        }
         setContent {
             val edition = edition(Settings.edition)
             Box(Modifier.fillMaxSize()) {
@@ -81,7 +84,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readShortcut(intent: Intent) {
-        if (intent.action == ACTION_PASTE) pendingPreset = intent.getStringExtra(PRESET)
+        when (intent.action) {
+            ACTION_PASTE -> pendingPreset = intent.getStringExtra(PRESET)
+            ACTION_DOWNLOADS -> Overlays.current = Overlay.DOWNLOADS
+        }
     }
 
     /** The clipboard can only be read while the window has the focus. */
@@ -104,6 +110,7 @@ class MainActivity : ComponentActivity() {
     private fun select(edition: Edition) {
         Settings.edition = edition.key
         paintBars(edition)
+        DownloadWidget.refresh(this)
     }
 
     private fun paintBars(edition: Edition) {
@@ -125,6 +132,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_PASTE = "com.descargador.PASTE"
+        const val ACTION_DOWNLOADS = "com.descargador.DOWNLOADS"
         const val PRESET = "preset"
 
         /** The loading screen is shown once per start of the process. */

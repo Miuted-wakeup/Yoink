@@ -1,0 +1,14 @@
+<animation-list xmlns:android="http://schemas.android.com/apk/res/android" android:oneshot="false">
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_0" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_1" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_2" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_3" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_4" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_5" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_6" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_7" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_8" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_9" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_10" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rebecca_11" android:filter="false" android:gravity="fill" /></item>
+</animation-list>

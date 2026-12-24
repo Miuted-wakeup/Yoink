@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps  # noqa: E402
 
+import widget_frames  # noqa: E402
 from desktop import art  # noqa: E402
 from desktop import theme as look  # noqa: E402
 
@@ -403,6 +404,34 @@ def save(picture: Image.Image, name: str, quality: int = 90) -> None:
     picture.save(OUT / f"{name}.webp", quality=quality, method=4)
 
 
+def animation(key: str) -> None:
+    """Character of the widget. A launcher only animates lists of drawables inside a progress bar."""
+    if key == "lain":
+        with Image.open(art.ASSETS / "lain-glitch.jpg") as strip:
+            width, count, period = strip.width // 48, 12, 260
+            frames = [strip.crop((n * width, 0, (n + 1) * width, strip.height)).resize((162, 175), Image.LANCZOS)
+                      for n in range(0, 48, 48 // count)]
+    else:
+        name, count, _ = look.FIGURES[key]
+        frames, period = look.strip_frames(f"sprites/{name}.png", count), 140
+    kind = "webp" if key == "lain" else "png"
+    for number, frame in enumerate(frames):
+        frame.save(RES / "drawable-nodpi" / f"figure_{key}_{number}.{kind}", quality=86, optimize=True)
+    smooth = str(key == "lain").lower()
+    items = "\n".join(
+        f'    <item android:duration="{period}"><bitmap android:src="@drawable/figure_{key}_{number}" '
+        f'android:filter="{smooth}" android:gravity="fill" /></item>' for number in range(count))
+    space = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+    (RES / "drawable").mkdir(exist_ok=True)
+    (RES / "layout").mkdir(exist_ok=True)
+    (RES / "drawable" / f"figure_{key}.xml").write_text(
+        f'<animation-list {space} android:oneshot="false">\n{items}\n</animation-list>\n', "utf-8", newline="\n")
+    (RES / "layout" / f"figure_{key}.xml").write_text(
+        f'<ProgressBar {space}\n    android:layout_width="match_parent" android:layout_height="match_parent"\n'
+        f'    android:indeterminateDrawable="@drawable/figure_{key}" android:indeterminateOnly="true" />\n',
+        "utf-8", newline="\n")
+
+
 def export(key: str) -> None:
     theme = look.THEMES[key]
     if key in PANELS:
@@ -425,6 +454,8 @@ def export(key: str) -> None:
     if picture:
         save(picture, f"foot_{key}")
     save(splash(key, theme), f"splash_{key}")
+    save(widget_frames.FRAMES[key](theme), f"frame_{key}")
+    animation(key)
     shutil.copyfile(art.ASSETS / "sprites" / f"{key}.png", OUT / f"sprite_{key}.png")
     launcher(key, theme).convert("RGB").save(RES / "drawable-nodpi" / f"face_{key}.webp", quality=92)
 

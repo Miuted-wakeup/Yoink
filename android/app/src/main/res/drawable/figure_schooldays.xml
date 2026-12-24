@@ -1,0 +1,18 @@
+<animation-list xmlns:android="http://schemas.android.com/apk/res/android" android:oneshot="false">
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_0" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_1" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_2" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_3" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_4" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_5" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_6" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_7" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_8" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_9" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_10" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_11" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_12" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_13" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_14" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_schooldays_15" android:filter="false" android:gravity="fill" /></item>
+</animation-list>

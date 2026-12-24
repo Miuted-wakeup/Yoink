@@ -1,0 +1,14 @@
+<animation-list xmlns:android="http://schemas.android.com/apk/res/android" android:oneshot="false">
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_0" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_1" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_2" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_3" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_4" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_5" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_6" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_7" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_8" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_9" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_10" android:filter="true" android:gravity="fill" /></item>
+    <item android:duration="260"><bitmap android:src="@drawable/figure_lain_11" android:filter="true" android:gravity="fill" /></item>
+</animation-list>

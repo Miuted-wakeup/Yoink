@@ -103,6 +103,25 @@ fun SettingsPanel() = Drawer("Ajustes") {
         Picker("Cuando compartes un link", listOf(true to "Preguntar formato", false to "Descargar directo"), Settings.askOnShare) { Settings.askOnShare = it }
         Picker("Calidad automática de los videos", listOf(720 to "Hasta 720p", 1080 to "Hasta 1080p", 0 to "La mejor"), Settings.shareLimit) { Settings.shareLimit = it }
         Spacer(Modifier.height(12.u))
+        Section("Widget")
+        Label(
+            "Ponlo en tu pantalla de inicio: copias un link, tocas «Pegar link» y eliges el formato sin abrir la app.",
+            Modifier.padding(vertical = 6.u), 14, edition.muted, lines = 3,
+        )
+        WidgetPreview(false)
+        Spacer(Modifier.height(10.u))
+        Row(Modifier.fillMaxWidth().height(46.u), Arrangement.spacedBy(10.u)) {
+            for ((label, small) in listOf("Añadir grande" to false, "Añadir pequeño" to true)) {
+                PlateButton(label, Modifier.weight(1f).fillMaxHeight()) {
+                    if (!DownloadWidget.pin(context, small)) context.toast("Tu pantalla de inicio solo permite añadirlo desde su menú de widgets.")
+                }
+            }
+        }
+        Label(
+            "Si no pasa nada, mantén presionada la pantalla de inicio y busca Descargador en Widgets.",
+            Modifier.padding(vertical = 6.u), 14, edition.muted, lines = 2,
+        )
+        Spacer(Modifier.height(8.u))
         Section("Archivos")
         Picker("Formato de video", listOf("mp4", "mkv", "webm").map { it to it.uppercase() }, Settings.videoFormat) { Settings.videoFormat = it }
         Picker("Calidad de audio", listOf("0" to "Mejor", "320" to "320", "192" to "192", "128" to "128"), Settings.audioQuality) { Settings.audioQuality = it }

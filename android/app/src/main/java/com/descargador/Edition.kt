@@ -15,7 +15,7 @@ fun mix(first: Color, second: Color, amount: Float) = Color(
     first.blue + (second.blue - first.blue) * amount,
 )
 
-/** One edition: its character and the colours taken from the artwork. Same values as gui_theme.py. */
+/** One edition: its character and the colours taken from the artwork. Same values as desktop/theme.py. */
 class Edition(
     val key: String, val label: String, val series: String,
     val sheet: Color, val accent: Color, val onAccent: Color,

@@ -112,6 +112,7 @@ class DownloadService : Service() {
             folder.deleteRecursively()
             finishedNotice(job)
             Downloads.finished(job)
+            DownloadWidget.refresh(this)
         }
     }
 
@@ -192,6 +193,7 @@ class DownloadService : Service() {
     }
 
     private fun notifyProgress(job: Job, now: Boolean) {
+        DownloadWidget.progress(this, now)
         val time = System.currentTimeMillis()
         if (!now && time - lastNotice < 700) return
         lastNotice = time

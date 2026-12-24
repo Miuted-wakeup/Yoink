@@ -48,7 +48,7 @@ object Pictures {
         decode(context, name).asImageBitmap().also { cache.put(name, it) }
     }.getOrNull()
 
-    private fun decode(context: Context, name: String): Bitmap =
+    fun decode(context: Context, name: String): Bitmap =
         context.assets.open("art/$name").use { BitmapFactory.decodeStream(it) }
 
     /** Frames of a horizontal strip, one of every [step]. */

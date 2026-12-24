@@ -1,0 +1,12 @@
+<animation-list xmlns:android="http://schemas.android.com/apk/res/android" android:oneshot="false">
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_0" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_1" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_2" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_3" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_4" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_5" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_6" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_7" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_8" android:filter="false" android:gravity="fill" /></item>
+    <item android:duration="140"><bitmap android:src="@drawable/figure_rias_9" android:filter="false" android:gravity="fill" /></item>
+</animation-list>

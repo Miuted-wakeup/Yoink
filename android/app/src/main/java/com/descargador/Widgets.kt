@@ -205,7 +205,7 @@ fun OptionRow(label: String, detail: String, on: Boolean, modifier: Modifier = M
 
 // --- Progress ---
 
-private val CONSOLE_BAR = listOf(Color(0xFFF2E800), Color(0xFFF4F1E4), Color(0xFFFF8A1F))
+val CONSOLE_BAR = listOf(Color(0xFFF2E800), Color(0xFFF4F1E4), Color(0xFFFF8A1F))
 
 /** Text bar of the console: [■■■■■-----]. */
 fun consoleBar(percent: Float, cells: Int, muted: Color): AnnotatedString = buildAnnotatedString {
