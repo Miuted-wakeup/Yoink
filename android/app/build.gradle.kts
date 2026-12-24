@@ -95,6 +95,31 @@ androidComponents.onVariants {
     it.sources.jniLibs?.addGeneratedSourceDirectory(ffmpegSupport, FfmpegSupport::folder)
 }
 
+/** The licences ask to travel with the program. */
+abstract class Licences : DefaultTask() {
+    @get:InputFiles
+    abstract val texts: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val folder: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun pack() {
+        files.sync {
+            from(texts)
+            into(folder.dir("licenses"))
+        }
+    }
+}
+
+val licences by tasks.registering(Licences::class) {
+    texts.from(rootDir.parentFile.resolve("LICENSE"), fileTree(rootDir.parentFile.resolve("licenses")))
+}
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(licences, Licences::folder) }
+
 // The engine is the one of the desktop program.
 val engineSources = layout.buildDirectory.dir("engine")
 val syncEngine by tasks.registering(Sync::class) {

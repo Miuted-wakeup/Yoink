@@ -14,7 +14,12 @@ try {
         throw "Falló la compilación. Si el programa está abierto, ciérralo y vuelve a intentarlo."
     }
 
+    # The licences ask to travel with the program.
     $Folder = Join-Path $ProjectDir "dist\Yoink"
+    Copy-Item LICENSE (Join-Path $Folder "LICENSE.txt")
+    New-Item -ItemType Directory -Force (Join-Path $Folder "licenses") | Out-Null
+    Copy-Item licenses\GPL-2.0.txt (Join-Path $Folder "licenses")
+
     Write-Host "`n=== Compilación completada ==="
     Get-ChildItem -LiteralPath $Folder | Select-Object Name, Length, LastWriteTime
 }
