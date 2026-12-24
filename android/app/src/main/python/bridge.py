@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -37,24 +38,30 @@ _log_lock = threading.Lock()
 # --- Start ------------------------------------------------------------------
 
 
+def _unpack(archive: Path, target: Path) -> None:
+    with zipfile.ZipFile(archive) as package:
+        for info in package.infolist():
+            path = target / info.filename
+            if info.is_dir():
+                path.mkdir(parents=True, exist_ok=True)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if stat.S_ISLNK(info.external_attr >> 16):
+                os.symlink(package.read(info).decode(), path)
+            else:
+                with package.open(info) as source, open(path, "wb") as copy:
+                    shutil.copyfileobj(source, copy)
+
+
 def _unpack_libraries(native: Path, files: Path) -> Path:
     """Shared libraries of ffmpeg; they come zipped because some are symbolic links."""
-    archive, target = native / "libffmpeg.zip.so", files / "ffmpeg"
-    stamp, mark = str(archive.stat().st_size), target / "stamp"
+    archives = [native / "libffmpeg.zip.so", native / "libsupport.zip.so"]
+    target = files / "ffmpeg"
+    stamp, mark = " ".join(str(a.stat().st_size) for a in archives), target / "stamp"
     if not (mark.is_file() and mark.read_text() == stamp):
         shutil.rmtree(target, ignore_errors=True)
-        with zipfile.ZipFile(archive) as package:
-            for info in package.infolist():
-                path = target / info.filename
-                if info.is_dir():
-                    path.mkdir(parents=True, exist_ok=True)
-                    continue
-                path.parent.mkdir(parents=True, exist_ok=True)
-                if stat.S_ISLNK(info.external_attr >> 16):
-                    os.symlink(package.read(info).decode(), path)
-                else:
-                    with package.open(info) as source, open(path, "wb") as copy:
-                        shutil.copyfileobj(source, copy)
+        for archive in archives:
+            _unpack(archive, target)
         mark.write_text(stamp)
     return target / "usr/lib"
 
@@ -67,6 +74,20 @@ def _link_programs(native: Path, files: Path) -> Path:
     for name in ("ffmpeg", "ffprobe", "qjs"):
         os.symlink(native / f"lib{name}.so", folder / name)
     return folder
+
+
+def _check_programs() -> None:
+    """Leave in the record why a program does not start; yt-dlp only says that it is missing."""
+    for name, option in (("ffmpeg", "-version"), ("ffprobe", "-version"), ("qjs", "--help")):
+        try:
+            result = subprocess.run(
+                [name, option], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+            output = result.stdout.decode("utf-8", "replace").strip()
+            broken = "CANNOT LINK" in output or not output
+        except (OSError, subprocess.SubprocessError) as exc:
+            broken, output = True, str(exc)
+        if broken:
+            log("error", f"{name} does not start: {output[:600]}")
 
 
 def _use_updates(files: Path) -> None:
@@ -107,7 +128,7 @@ def _keep_players(files: Path) -> None:
     EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
 
 
-def setup(files_dir: str, native_dir: str, cache_dir: str) -> str:
+def setup(files_dir: str, native_dir: str, cache_dir: str, about: str) -> str:
     global _files
     _files, native = Path(files_dir), Path(native_dir)
     os.environ["HOME"] = files_dir
@@ -115,14 +136,17 @@ def setup(files_dir: str, native_dir: str, cache_dir: str) -> str:
     os.environ["LD_LIBRARY_PATH"] = str(_unpack_libraries(native, _files))
     os.environ["PATH"] = f"{_link_programs(native, _files)}:{os.environ.get('PATH', '/system/bin')}"
     _use_updates(_files)
-    import universal  # noqa: F401  (loads the extractors)
+    from engine import universal  # noqa: F401  (loads the extractors)
 
     try:
         _keep_players(_files)
     except Exception:  # it only saves time, and an update of yt-dlp may change it
         log("warning", traceback.format_exc())
 
-    return versions()
+    found = versions()
+    log("info", f"{about} · {found}")
+    threading.Thread(target=_check_programs, name="programs").start()
+    return found
 
 
 def versions() -> str:
@@ -159,14 +183,19 @@ def _side(analysis: Any, choice: Any) -> int:
     return min(width, height) if width else height
 
 
-def analyze(url: str, cookies: str, playlist: bool) -> str:
-    import universal
-    from engines import CookieSource
-    from media import AnalysisError
+def analyze(url: str, cookies: str, playlist: bool, listener: Any) -> str:
+    from engine import universal
+    from engine.media import AnalysisError
+    from engine.sources import CookieSource
+
+    def report(level: str, message: str) -> None:
+        log(level, message)
+        if level == "warning":
+            listener.onNotice(message)
 
     source = CookieSource("file", cookies) if cookies else CookieSource()
     try:
-        analysis = universal.analyze_url(url, cookies=source, allow_playlist=playlist, log_cb=log)
+        analysis = universal.analyze_url(url, cookies=source, allow_playlist=playlist, log_cb=report)
     except AnalysisError as exc:
         log("error", " | ".join([f"{url}: {exc}", *exc.causes]))
         return json.dumps({"error": str(exc), "login": exc.needs_login, "blocked": exc.blocked})
@@ -191,9 +220,9 @@ def analyze(url: str, cookies: str, playlist: bool) -> str:
 
 
 def download(job: int, number: int, choice_id: str, folder: str, settings: str, listener: Any) -> str:
-    import universal
-    from engines import CookieSource
-    from media import is_bot_check
+    from engine import universal
+    from engine.media import is_bot_check
+    from engine.sources import CookieSource
 
     event = _events.setdefault(job, threading.Event())
     analysis = _analyses.get(number)
