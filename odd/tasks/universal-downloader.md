@@ -45,6 +45,7 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 - [x] T4 Dependencies, build script, README (delegated)
 - [x] T5 Real-link verification by the parent (inline)
 - [x] T6 Performance of the desktop program (user request, 2026-12-24): opening time, processor at rest, memory and disk, with the same look and functions (inline)
+- [x] T7 Named Yoink by Muted: new licence, settings kept from the old name, and a missing ffmpeg explained at once (inline)
 
 ## Acceptance criteria
 
@@ -56,7 +57,7 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 
 - TDD mode: not configured in project or session, so ordinary functional checks apply. Runner: `.venv\Scripts\python.exe -m unittest discover -s tests -t .`
 - Receipt-driven development: off (global), so no native review.
-- Delivery: local repository without remote; no pull request planned (`exception-ok`).
+- Delivery: straight to `main`, without pull requests (`exception-ok`).
 
 ## Progress
 
@@ -95,6 +96,12 @@ Measured from outside with the built programs, i5-12450H, range of the six editi
 - `tools/mobile_assets.py` was adapted to `lain-glitch.mjpeg`; the exported art was compared, not replaced.
 - Not run: the unit tests (not asked for). The Android app uses the same `engine/` and was not rebuilt.
 
+## Yoink 1.5 (T7, 2026-12-24)
+
+- Without ffmpeg, a YouTube video failed after 49 s with an error of yt-dlp in English. Now the links already found are tried without merging and the answer comes in 9.5 s, with the command that installs ffmpeg.
+- Node is not needed: with public videos the options and the MP3 were the same without it.
+- Built program: opened in Rias and Lain, and in Maka with the settings of the old name; a YouTube video and a GIF downloaded. Not run: the unit tests (not asked for).
+
 ## Not verified
 
 - Cookies (file or Firefox): the user's session was not used.
@@ -107,4 +114,4 @@ Measured from outside with the built programs, i5-12450H, range of the six editi
 
 ## Next step
 
-- T1 to T5 are merged into `main`. T6 is finished and not committed.
+- None pending on the desktop.

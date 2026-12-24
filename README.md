@@ -1,4 +1,4 @@
-# Descargador universal
+# Yoink by Muted
 
 Pega el link de una red social y elige qué descargar: video, audio, imagen, GIF o la galería completa. Muestra solo las opciones que existen para ese link. Funciona en Windows, en Android y desde la terminal.
 
@@ -7,6 +7,15 @@ Pega el link de una red social y elige qué descargar: video, audio, imagen, GIF
 ![Las seis ediciones en el celular](docs/celular.jpg)
 
 Usa `yt-dlp` (video y audio), `gallery-dl` (imágenes y galerías), las etiquetas OpenGraph de la página como respaldo y `ffmpeg` para las conversiones.
+
+## Descargar
+
+En [Releases](https://github.com/Miuted-wakeup/Yoink/releases) están listos el programa y la app, con lo que cambió en cada versión.
+
+- **Windows**: baja `Yoink-1.5-windows.zip`, descomprímelo y abre `Yoink.exe`. No necesita Python, pero sí `ffmpeg`; si no lo tienes, instálalo con `winget install Gyan.FFmpeg` y vuelve a abrir el programa.
+- **Android** (10 o superior, 64 bits): baja `Yoink-1.5.apk` en el celular y ábrelo. Android pide permiso para instalar aplicaciones desde el navegador.
+
+No están firmados con un certificado comercial, así que Windows y Android avisan que el autor es desconocido. En Windows se continúa con «Más información» y «Ejecutar de todas formas».
 
 ## Carpetas
 
@@ -17,9 +26,10 @@ Usa `yt-dlp` (video y audio), `gallery-dl` (imágenes y galerías), las etiqueta
 | `android/` | App para el celular (Kotlin y Compose), que usa el mismo motor |
 | `tools/` | Scripts que exportan el arte de escritorio al celular y dibujan los marcos de los widgets |
 | `tests/` | Pruebas del motor y de la terminal |
-| `docs/` y `odd/` | Imágenes de esta página y notas de desarrollo |
+| `docs/` y `odd/` | Imágenes de esta página y de las versiones, y notas de desarrollo |
+| `licenses/` | Licencias GPL de los programas incluidos |
 
-## Instalación en Windows
+## Ejecutar desde el código
 
 Necesitas [Python 3.11](https://www.python.org/downloads/) y `ffmpeg` en el `PATH`. Desde la carpeta del proyecto:
 
@@ -29,7 +39,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m desktop.gui
 ```
 
-Para tener un ejecutable que no dependa de Python, consulta «Generar los ejecutables».
+Para compilar tu propio ejecutable, consulta «Generar los ejecutables».
 
 ## Sitios y límites
 
@@ -62,7 +72,7 @@ Para descargar:
 2. Elige una o varias opciones de la lista (Ctrl o Shift para selección múltiple). La recomendada viene marcada; seleccionar la fila del link equivale a elegir su recomendada.
 3. Pulsa **Descargar**.
 
-Según el contenido se ofrecen video por resolución, audio (`mp3`, `m4a`, `wav`, `flac`, `opus`), GIF, imagen original, JPG/PNG, toda la galería o elementos sueltos, y la miniatura. También puedes elegir el contenedor de video (`mp4`, `mkv`, `webm`), la calidad de audio, metadatos, miniatura incrustada y subtítulos (`es,en`) para video y audio, playlist completa, sesión y carpeta de destino. La configuración se guarda en `%APPDATA%\YTDownloader\config.json`.
+Según el contenido se ofrecen video por resolución, audio (`mp3`, `m4a`, `wav`, `flac`, `opus`), GIF, imagen original, JPG/PNG, toda la galería o elementos sueltos, y la miniatura. También puedes elegir el contenedor de video (`mp4`, `mkv`, `webm`), la calidad de audio, metadatos, miniatura incrustada y subtítulos (`es,en`) para video y audio, playlist completa, sesión y carpeta de destino. La configuración se guarda en `%APPDATA%\Yoink\config.json`.
 
 Nunca se sobrescribe un archivo existente (se agrega ` (2)`, ` (3)`...). Las galerías de varios archivos se guardan en una subcarpeta con el título.
 
@@ -72,7 +82,7 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 
 ![Panel al compartir un link y pantallas de carga](docs/compartir.jpg)
 
-- **Compartir**: en cualquier red social, toca «Compartir» y elige **Descargar**. Un panel pregunta el formato y la calidad sin salir de esa aplicación, y el archivo queda en la galería. En Ajustes puedes hacer que descargue directo.
+- **Compartir**: en cualquier red social, toca «Compartir» y elige **Yoink**. Un panel pregunta el formato y la calidad sin salir de esa aplicación, y el archivo queda en la galería. En Ajustes puedes hacer que descargue directo.
 - **Pegar un link**: muestra las mismas opciones que el programa de escritorio.
 - **Widget**: copia un link, toca «Pegar link» en la pantalla de inicio y elige el formato. También muestra el progreso y abre la última descarga.
 - **Mis descargas**: lo que terminó y sigue en la galería, y lo que falló, con el motivo y un botón para reintentar.
@@ -85,7 +95,7 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 
 El widget se añade desde Ajustes o desde el menú de widgets de la pantalla de inicio, en tamaño grande o pequeño, y se puede estirar. Su marco lleva las texturas de la serie.
 
-Para generar `dist\Descargador.apk` se necesitan Android Studio (SDK y Java) y el entorno `.venv` con Python 3.11:
+Para generar `dist\Yoink.apk` se necesitan Android Studio (SDK y Java) y el entorno `.venv` con Python 3.11:
 
 ```powershell
 .\android\build.ps1
@@ -98,7 +108,7 @@ El APK se firma con la clave de depuración del equipo donde se compila: sirve p
 Puedes usar cualquiera de estas tres formas, con los mismos flags:
 
 - `.\ytdl.cmd ...` (usa el entorno `.venv` y se puede llamar desde cualquier carpeta)
-- `.\dist\YTDownloader\ytdl.exe ...` (ejecutable que no depende de Python)
+- `ytdl.exe ...` (en la carpeta de `Yoink.exe`; no depende de Python)
 - `.\.venv\Scripts\python.exe -m desktop.cli ...` (desde la carpeta del proyecto)
 
 Sin `-f`, se analiza el link y se descarga la opción recomendada. Con `-f mp4|mkv|webm|mp3|m4a|wav|flac|opus` se descarga directamente con `yt-dlp`. `-f original|jpg|png|gif` analiza el link y busca ese formato. `-q` acepta `best` o una altura en píxeles.
@@ -152,7 +162,7 @@ Si ejecutas `ytdl.cmd` sin argumentos (o con `--interactive`), el asistente pide
 .\desktop\build.ps1
 ```
 
-Crea o actualiza la carpeta `dist\YTDownloader`, con el programa (`YTDownloader.exe`) y la herramienta de terminal (`ytdl.exe`). Comparten librerías y el programa usa la herramienta como motor de descargas: para moverlo o compartirlo, copia la carpeta completa.
+Crea o actualiza la carpeta `dist\Yoink`, con el programa (`Yoink.exe`) y la herramienta de terminal (`ytdl.exe`). Comparten librerías y el programa usa la herramienta como motor de descargas: para moverlo o compartirlo, copia la carpeta completa.
 
 ## Transcriptor (`transcribir.py`)
 
@@ -170,6 +180,8 @@ Para transcribir archivos descargados usando `faster-whisper`:
 
 ## Licencia y créditos
 
-El código de este proyecto es libre, con [licencia MIT](LICENSE): cualquiera puede usarlo, modificarlo y compartirlo para lo que quiera, siempre que conserve el aviso de licencia.
+El código de este proyecto es libre, con [licencia BSD de 2 cláusulas](LICENSE): cualquiera puede usar la app, modificarla, hacer un fork y compartirla para lo que quiera. La única condición es **dar créditos**: conserva siempre el aviso de la licencia, que lleva el nombre del autor y el enlace a este repositorio, tanto si compartes el código como si compartes solo el programa o el APK. Y si pones una línea como esta en un lugar visible, mucho mejor:
 
-La licencia no cubre los personajes ni las ilustraciones, que pertenecen a sus autores (ver [CREDITS.md](CREDITS.md)). Los ejecutables y el APK incluyen programas con licencia GPL: si los distribuyes, debes cumplir también sus términos.
+> Basado en [Yoink by Muted](https://github.com/Miuted-wakeup/Yoink)
+
+La licencia cubre el código, no los personajes ni las ilustraciones. Los ejecutables y el APK incluyen programas de otras personas ([CREDITS.md](CREDITS.md)), algunos con [licencia GPL](licenses): si los distribuyes, debes cumplir también sus términos.
