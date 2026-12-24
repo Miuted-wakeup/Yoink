@@ -46,10 +46,7 @@ class MainActivity : ComponentActivity() {
         Engine.start(this)
         paintBars(edition(Settings.edition))
         thread { Identity.publishShortcuts(this, (EDITIONS.firstOrNull { Identity.isCurrent(this, it.key) } ?: EDITIONS.first()).key) }
-        if (savedInstanceState == null) {
-            readShortcut(intent)
-            DownloadWidget.refresh(this)
-        }
+        if (savedInstanceState == null) readShortcut(intent)
         setContent {
             val edition = edition(Settings.edition)
             Box(Modifier.fillMaxSize()) {
@@ -100,6 +97,12 @@ class MainActivity : ComponentActivity() {
         if (link == null) toast("No hay ningún link copiado.")
         else if (preset == "ask") Finder.search(link)
         else Downloads.add(this, Job(link, preset))
+    }
+
+    /** Files can be deleted in the gallery while the app is not in front. */
+    override fun onStart() {
+        super.onStart()
+        DownloadWidget.refresh(this)
     }
 
     override fun onStop() {

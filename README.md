@@ -75,7 +75,7 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 - **Compartir**: en cualquier red social, toca «Compartir» y elige **Descargar**. Un panel pregunta el formato y la calidad sin salir de esa aplicación, y el archivo queda en la galería. En Ajustes puedes hacer que descargue directo.
 - **Pegar un link**: muestra las mismas opciones que el programa de escritorio.
 - **Widget**: copia un link, toca «Pegar link» en la pantalla de inicio y elige el formato. También muestra el progreso y abre la última descarga.
-- **Mis descargas**: lo que terminó y lo que falló, con el motivo y un botón para reintentar.
+- **Mis descargas**: lo que terminó y sigue en la galería, y lo que falló, con el motivo y un botón para reintentar.
 - El icono, la entrada del menú de compartir, el widget y la pantalla de carga siguen la edición elegida. El icono cambia al salir de la aplicación.
 - El contenido que exige una cuenta, o YouTube cuando rechaza la red, puede necesitar que inicies sesión en Ajustes o importes un `cookies.txt`. La sesión se guarda solo en el celular.
 - Si un sitio deja de funcionar, usa «Actualizar motor» en Ajustes.

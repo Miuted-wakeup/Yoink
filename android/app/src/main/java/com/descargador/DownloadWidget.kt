@@ -47,6 +47,7 @@ open class DownloadWidget : AppWidgetProvider() {
     private fun paint(context: Context, ids: IntArray) {
         val pending = goAsync()
         painter.execute {
+            History.check(context)
             ids.forEach { draw(context, it) }
             pending.finish()
         }
@@ -65,10 +66,11 @@ open class DownloadWidget : AppWidgetProvider() {
             return kinds.flatMap { manager.getAppWidgetIds(ComponentName(context, it)).toList() }
         }
 
-        /** Draws every widget again: another edition, or a download that ended. */
+        /** Draws every widget again: another edition, a download that ended or files that were deleted. */
         fun refresh(context: Context) {
             val app = context.applicationContext
             painter.execute {
+                History.check(app)
                 all(app).forEach { draw(app, it) }
                 suggest(app)
             }
@@ -133,9 +135,12 @@ open class DownloadWidget : AppWidgetProvider() {
 
         private fun state(): WidgetState {
             val jobs = Downloads.jobs.toList()
-            val job = jobs.lastOrNull { it.phase.active } ?: jobs.lastOrNull()
+            val saved = History.present
+            // A finished download no longer counts when its files were deleted.
+            fun Job.kept() = phase != Phase.DONE || files.any { file -> saved.any { it.uri == file.uri.toString() } }
+            val job = jobs.lastOrNull { it.phase.active } ?: jobs.lastOrNull()?.takeIf { it.kept() }
             return when (job?.phase) {
-                null, Phase.CANCELLED -> idle(History.entries.firstOrNull()?.title)
+                null, Phase.CANCELLED -> idle(saved.firstOrNull()?.title)
                 Phase.DONE -> WidgetState(job.title, "Listo: ya está en tu galería", "Listo: ${job.title}", tone = WidgetState.Tone.SUCCESS)
                 Phase.FAILED -> WidgetState(job.title, "No se pudo: toca para ver por qué", "No se pudo bajar", tone = WidgetState.Tone.ERROR)
                 else -> {
@@ -150,7 +155,7 @@ open class DownloadWidget : AppWidgetProvider() {
 
         /** [sample] leaves out the files of this phone. */
         fun views(context: Context, plan: WidgetPlan, sample: Boolean = false): RemoteViews {
-            val file = if (sample) null else History.entries.firstOrNull()
+            val file = if (sample) null else History.present.firstOrNull()
             val views = context.layout(R.layout.widget)
             views.setImageViewBitmap(R.id.scene, WidgetArt.scene(context, plan, file != null))
             views.setOnClickPendingIntent(android.R.id.background, open(context, null))

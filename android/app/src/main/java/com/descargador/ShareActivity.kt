@@ -61,6 +61,10 @@ class ShareActivity : ComponentActivity() {
     private var problem by mutableStateOf("")
     private var pasting = false
 
+    private companion object {
+        const val ASKING = "asking"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Engine.start(this)
@@ -70,9 +74,15 @@ class ShareActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
             window.attributes = window.attributes.apply { blurBehindRadius = 24 }
         }
-        if (savedInstanceState != null) return finish() // the service goes on by itself
-        receive(intent)
+        // The system made the panel again: a download goes on by itself, but a question still needs its answer.
+        if (savedInstanceState?.getBoolean(ASKING) == false) return finish()
+        if (savedInstanceState != null && Finder.link.isNotEmpty()) asking = true else receive(intent)
         setContent { EditionTheme(edition(Settings.edition)) { Sheet() } }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(ASKING, asking && job == null)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -188,7 +188,7 @@ fun DownloadsPanel() = Drawer("Mis descargas") {
     val edition = LocalEdition.current
     val active = Downloads.active
     val failed = Failures.entries
-    val saved = History.entries
+    val saved = History.present
     if (active.isEmpty() && failed.isEmpty() && saved.isEmpty()) {
         Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
             Mascot(Modifier.fillMaxWidth())

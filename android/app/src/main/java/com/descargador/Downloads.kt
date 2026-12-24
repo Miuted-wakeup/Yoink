@@ -64,6 +64,12 @@ object Downloads {
     private val main = Handler(Looper.getMainLooper())
     private val listeners = mutableListOf<(Job) -> Unit>()
 
+    /**
+     * Creates this object before any screen. The widget reads [jobs] from another thread, and a state
+     * that is born there while a screen is being composed closes the app.
+     */
+    fun prepare() = Unit
+
     fun find(id: Int) = jobs.firstOrNull { it.id == id }
 
     /** The same download from the beginning. */
@@ -218,6 +224,18 @@ object History : StoredList<History.Entry>(
     { JSONObject().put("title", it.title).put("uri", it.uri).put("mime", it.mime).put("size", it.size).put("time", it.time) },
 ) {
     data class Entry(val title: String, val uri: String, val mime: String, val size: Long, val time: Long)
+
+    private var gone by mutableStateOf(emptySet<String>())
+
+    /** The ones whose file is still in the gallery. */
+    val present get() = entries.filter { it.uri !in gone }
+
+    /** Looks for the files that were deleted in the gallery. Not for the main thread. */
+    fun check(context: Context) {
+        val known = entries.map { it.uri }
+        val ids = Gallery.ids(context) ?: return
+        gone = known.filter { Uri.parse(it).lastPathSegment?.toLongOrNull() !in ids }.toSet()
+    }
 
     fun add(saved: List<SavedFile>) = put(saved.map { Entry(it.name, it.uri.toString(), it.mime, it.size, System.currentTimeMillis()) })
 

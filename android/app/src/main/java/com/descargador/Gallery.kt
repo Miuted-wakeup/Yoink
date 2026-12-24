@@ -62,6 +62,14 @@ object Gallery {
 
     private fun downloads() = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
+    /** Ids of the files of this app that can be seen in the gallery: neither deleted nor in its trash. */
+    fun ids(context: Context): Set<Long>? = runCatching {
+        val files = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        context.contentResolver.query(files, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use {
+            buildSet { while (it.moveToNext()) add(it.getLong(0)) }
+        }
+    }.getOrNull()
+
     fun delete(context: Context, uri: Uri) {
         runCatching { context.contentResolver.delete(uri, null, null) }
         History.remove(uri.toString())
