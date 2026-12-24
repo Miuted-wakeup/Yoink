@@ -287,7 +287,7 @@ object WidgetArt {
             y = 26f
         }
         write(state.title, y + 18, 18f, edition.text, true)
-        write(state.line, y + 38, 14f, tone)
+        write(if (plan.strip && state.tone == WidgetState.Tone.ERROR) state.short else state.line, y + 38, 14f, tone)
         val percent = state.percent
         if (percent != null) bar(context, canvas, edition, RectF(0f, y + 49, width, y + 59), percent)
         else if (edition.console) write("_", y + 56, 15f, edition.accent)

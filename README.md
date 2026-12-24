@@ -8,6 +8,17 @@ Pega el link de una red social y elige qué descargar: video, audio, imagen, GIF
 
 Usa `yt-dlp` (video y audio), `gallery-dl` (imágenes y galerías), las etiquetas OpenGraph de la página como respaldo y `ffmpeg` para las conversiones.
 
+## Carpetas
+
+| Carpeta | Contenido |
+|---|---|
+| `engine/` | Motor común en Python: analiza los links, elige formatos y descarga |
+| `desktop/` | Programa de Windows y herramienta de terminal, con su arte en `assets/` |
+| `android/` | App para el celular (Kotlin y Compose), que usa el mismo motor |
+| `tools/` | Scripts que exportan el arte de escritorio al celular y dibujan los marcos de los widgets |
+| `tests/` | Pruebas del motor y de la terminal |
+| `docs/` y `odd/` | Imágenes de esta página y notas de desarrollo |
+
 ## Instalación en Windows
 
 Necesitas [Python 3.11](https://www.python.org/downloads/) y `ffmpeg` en el `PATH`. Desde la carpeta del proyecto:
@@ -15,7 +26,7 @@ Necesitas [Python 3.11](https://www.python.org/downloads/) y `ffmpeg` en el `PAT
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe gui.py
+.\.venv\Scripts\python.exe -m desktop.gui
 ```
 
 Para tener un ejecutable que no dependa de Python, consulta «Generar los ejecutables».
@@ -33,7 +44,7 @@ Pensado para publicaciones de YouTube, X (Twitter), Instagram, Pinterest, TikTok
 
 Por defecto no se usan cookies. En el PC, si las activas, elige un archivo `cookies.txt` (formato Netscape) o el perfil de Firefox. El archivo se lee, pero nunca se modifica, y la elección no se guarda en la configuración. Las cookies dan acceso a tu cuenta: no compartas ese archivo.
 
-YouTube a veces bloquea la red desde la que se descarga y pide una sesión incluso para videos públicos. Suele bastar con cambiar de red, apagar la VPN o esperar unas horas. Si no, usa una sesión, mejor de una cuenta secundaria: Google puede suspender las que descargan mucho.
+YouTube rechaza por ratos las peticiones de algunas redes y pide una sesión incluso para videos públicos. El programa espera y vuelve a intentarlo varias veces, durante algo más de un minuto. Si aun así no responde, prueba más tarde, cambia de red o apaga la VPN. Como último recurso usa una sesión, mejor de una cuenta secundaria: Google puede suspender las que descargan mucho.
 
 ## Programa de escritorio
 
@@ -43,7 +54,7 @@ En la lista, un clic elige una opción por link; con Ctrl + clic (o clic en la m
 
 La edición **Lain** es una consola. Pega un link y pulsa Enter para ver sus opciones numeradas; escribe los números (`1 3`) o pulsa Enter para descargar las recomendadas. `mp3 <link>`, `mp4 <link>`, `gif <link>` e `imagen <link>` descargan directamente, y las teclas F1 a F9 son accesos directos. `ayuda` muestra todos los comandos.
 
-Para añadir una edición: guarda la imagen en `assets/<clave>.jpg` y sus sprites en `assets/sprites/`, agrega las entradas de `THEMES`, `SPRITES` y `FIGURES` en `gui_theme.py` y dibuja su borde y su icono en `gui_art.py`.
+Para añadir una edición: guarda la imagen en `desktop/assets/<clave>.jpg` y sus sprites en `desktop/assets/sprites/`, agrega las entradas de `THEMES`, `SPRITES` y `FIGURES` en `desktop/theme.py` y dibuja su borde y su icono en `desktop/art.py`.
 
 Para descargar:
 
@@ -61,26 +72,33 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 
 ![Panel al compartir un link y pantallas de carga](docs/compartir.jpg)
 
-- **Compartir**: en cualquier red social, toca «Compartir» y elige **Descargar**. La descarga empieza sin salir de esa aplicación y el archivo queda en la galería. En Ajustes puedes hacer que pregunte el formato antes.
+- **Compartir**: en cualquier red social, toca «Compartir» y elige **Descargar**. Un panel pregunta el formato y la calidad sin salir de esa aplicación, y el archivo queda en la galería. En Ajustes puedes hacer que descargue directo.
 - **Pegar un link**: muestra las mismas opciones que el programa de escritorio.
-- El icono, la entrada del menú de compartir y la pantalla de carga siguen la edición elegida. El icono cambia al salir de la aplicación.
-- El contenido que exige una cuenta, o YouTube cuando bloquea la red, necesita iniciar sesión en Ajustes o importar un `cookies.txt`. La sesión se guarda solo en el celular.
-- Si un sitio deja de funcionar, usa «Buscar actualización» en Ajustes.
+- **Widget**: copia un link, toca «Pegar link» en la pantalla de inicio y elige el formato. También muestra el progreso y abre la última descarga.
+- **Mis descargas**: lo que terminó y lo que falló, con el motivo y un botón para reintentar.
+- El icono, la entrada del menú de compartir, el widget y la pantalla de carga siguen la edición elegida. El icono cambia al salir de la aplicación.
+- El contenido que exige una cuenta, o YouTube cuando rechaza la red, puede necesitar que inicies sesión en Ajustes o importes un `cookies.txt`. La sesión se guarda solo en el celular.
+- Si un sitio deja de funcionar, usa «Actualizar motor» en Ajustes.
+
+![Widgets grande y pequeño de cada edición](docs/widgets.jpg)
+
+El widget se añade desde Ajustes o desde el menú de widgets de la pantalla de inicio, en tamaño grande o pequeño, y se puede estirar. Su marco lleva las texturas de la serie.
 
 Para generar `dist\Descargador.apk` se necesitan Android Studio (SDK y Java) y el entorno `.venv` con Python 3.11:
 
 ```powershell
-.\build-android.ps1
+.\android\build.ps1
 ```
 
 El APK se firma con la clave de depuración del equipo donde se compila: sirve para instalarlo directamente, no para publicarlo en una tienda. Para actualizarlo sin desinstalar, compílalo siempre en el mismo equipo. Los dibujos se exportan desde el arte de escritorio con `tools/mobile_assets.py`.
 
 ## Uso por terminal
 
-Puedes usar cualquiera de estas tres formas (con los mismos flags):
-- `.\ytdl.cmd ...` (usa `.venv\Scripts\python.exe downloader.py`)
-- `.\dist\ytdl.exe ...` (ejecutable autónomo sin depender de Python)
-- `.\.venv\Scripts\python.exe downloader.py ...`
+Puedes usar cualquiera de estas tres formas, con los mismos flags:
+
+- `.\ytdl.cmd ...` (usa el entorno `.venv` y se puede llamar desde cualquier carpeta)
+- `.\dist\ytdl.exe ...` (ejecutable autónomo que no depende de Python)
+- `.\.venv\Scripts\python.exe -m desktop.cli ...` (desde la carpeta del proyecto)
 
 Sin `-f`, se analiza el link y se descarga la opción recomendada. Con `-f mp4|mkv|webm|mp3|m4a|wav|flac|opus` se descarga directamente con `yt-dlp`. `-f original|jpg|png|gif` analiza el link y busca ese formato. `-q` acepta `best` o una altura en píxeles.
 
@@ -125,15 +143,17 @@ Ver todas las opciones con `.\ytdl.cmd --help`.
 
 ### Modo interactivo por consola
 
-Si ejecutas `downloader.py` o `ytdl.cmd` sin argumentos (o con `--interactive`), el asistente pide los links, muestra las opciones numeradas de cada uno y permite elegir una o varias.
+Si ejecutas `ytdl.cmd` sin argumentos (o con `--interactive`), el asistente pide los links, muestra las opciones numeradas de cada uno y permite elegir una o varias.
 
 ## Generar los ejecutables
 
 Crea o actualiza `dist\YTDownloader.exe` y `dist\ytdl.exe` ejecutando:
 
 ```powershell
-.\build.ps1
+.\desktop\build.ps1
 ```
+
+Con `-GuiOnly` se compila solo el programa con ventana.
 
 ## Transcriptor (`transcribir.py`)
 
@@ -146,7 +166,7 @@ Para transcribir archivos descargados usando `faster-whisper`:
 ## Pruebas
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests
+.\.venv\Scripts\python.exe -m unittest discover -s tests -t .
 ```
 
 ## Licencia y créditos

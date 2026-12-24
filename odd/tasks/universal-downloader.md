@@ -19,7 +19,7 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 
 ## Constraints
 
-- Existing CLI flags and `core.py` public API keep working (automations depend on them).
+- Existing CLI flags and the public API of `engine/core.py` keep working (automations depend on them).
 - UI copy stays in Spanish, as in the existing project. Code and commits in English.
 - No collisions: two downloads with the same title must never overwrite or silently skip each other.
 
@@ -27,11 +27,11 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 
 | Module | Responsibility |
 |---|---|
-| `core.py` | `yt-dlp` engine (existing) |
-| `media.py` | Pure domain: `MediaItem`, `DownloadChoice`, `MediaAnalysis`, option building, merge rules |
-| `engines.py` | Adapters: `yt-dlp` probe, `gallery-dl` probe, OpenGraph probe, HTTP download, ffmpeg conversion |
-| `universal.py` | Use cases: `analyze_url`, `download_choice` (staging folder, unique final names) |
-| `downloader.py`, `gui.py` | Entry points |
+| `engine/core.py` | `yt-dlp` engine (existing) |
+| `engine/media.py` | Pure domain: `MediaItem`, `DownloadChoice`, `MediaAnalysis`, option building, merge rules |
+| `engine/sources.py` | Adapters: `yt-dlp` probe, `gallery-dl` probe, OpenGraph probe, HTTP download, ffmpeg conversion |
+| `engine/universal.py` | Use cases: `analyze_url`, `download_choice` (staging folder, unique final names) |
+| `desktop/cli.py`, `desktop/gui.py` | Entry points |
 
 ## Tasks
 
@@ -49,7 +49,7 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 
 ## Checks
 
-- TDD mode: not configured in project or session, so ordinary functional checks apply. Runner: `.venv\Scripts\python.exe -m unittest discover -s tests`
+- TDD mode: not configured in project or session, so ordinary functional checks apply. Runner: `.venv\Scripts\python.exe -m unittest discover -s tests -t .`
 - Receipt-driven development: off (global), so no native review.
 - Delivery: local repository without remote; no pull request planned (`exception-ok`).
 

@@ -8,7 +8,7 @@ Downloads happen mostly on the phone, where the desktop program is not available
 
 ## Scope
 - `android/` Gradle project: Kotlin + Jetpack Compose, minSdk 29, arm64-v8a, sideloaded APK.
-- The Python engine (`core.py`, `media.py`, `engines.py`, `universal.py`) is reused as is through Chaquopy; ffmpeg and QuickJS come from the youtubedl-android packages.
+- The Python engine (`engine/`) is reused as is through Chaquopy; ffmpeg and QuickJS come from the youtubedl-android packages.
 - Decorations are exported from the desktop art by `tools/mobile_assets.py`.
 
 Out of scope: Play Store publication, iOS, transcription.
@@ -28,18 +28,23 @@ Out of scope: Play Store publication, iOS, transcription.
 - [x] A4b Loading screen with an object of the series that fades in and out (about one second)
 - [x] A4c Launcher icon and share entry that follow the edition, plus direct shortcuts in the share menu
 - [x] A5 Settings: extras, share behaviour, sign-in for private content
-- [x] A6 Release APK built (`build-android.ps1` → `dist/Descargador.apk`)
+- [x] A6 Release APK built (`android/build.ps1` → `dist/Descargador.apk`)
 - [ ] A7 Installed and tried on the phone: engine, share menu, icon change, notifications, gallery
 - [x] A8 YouTube downloads failed on the phone: cause found, engine corrected, APK 1.1 built
-- [ ] A8b YouTube download confirmed on the phone with APK 1.2
+- [x] A8b YouTube download confirmed on the phone (needed A13)
 - [x] A9 Riyo sprite redrawn at the level of Rias and Maka, in both programs
 - [x] A10 School Days sprite (Kotonoha) redrawn at the same level, in both programs
 - [x] A11 The six characters in one pixel-art style (the one of Rias and Maka), in both programs
 - [x] A12 YouTube asked for a session that could not be opened in the app: session added, blocked network explained, APK 1.2 built
 - [ ] A12b YouTube sign-in confirmed on the phone with a real account
+- [x] A13 Real cause of the YouTube failures: ffmpeg never started on Android. Five missing libraries packaged
+- [x] A14 Sharing asks for the format and the quality before downloading
+- [x] A15 Home screen widget, large and small, whose frame has the textures of each series
+- [x] A16 Project split into `engine/`, `desktop/` and `android/`, ready for a repository
+- [x] A17 Failed downloads are kept with their reason and a retry button
 
 ## Acceptance
-- Sharing a link downloads the best quality without leaving the current app, and the file appears in the gallery.
+- Sharing a link asks for the format and the quality (or downloads directly, if chosen in the settings) without leaving the current app, and the file appears in the gallery.
 - Pasting a link lists the same options as the desktop program.
 - Each edition keeps its character, border, props and sprites.
 
@@ -67,5 +72,14 @@ Committed on `main` at the user's request, one commit per area.
 - A12 change: YouTube is the first site of the list, with Google's page, the unmodified identity of the web view (as Metrolist and YTDLnis do) and `LOGIN_INFO` as proof of having signed in; the web view forgets the session after copying it, because YouTube renews the one of an open page. The engine recognises the blocked network, tries again through IPv4 and keeps what worked; the app says to change the network or sign in, with a retry button. The prepared player is kept (three files of 5 MB), which halves the wait of QuickJS. The log keeps the raw causes.
 - A12 checks: `tests.test_youtube` and `tests.test_media` passed (38, 3 new). On the PC, YouTube's real rejection was obtained with the TV client and went through `bridge.analyze` with the right message and log; the cookies file of the app counts as an account for yt-dlp (made-up values, which YouTube cancels); prepared player 23 s, then 12 s; Google's sign-in page answers 200 to the identity of a web view. The settings and the failed share were rendered on the PC. NOT verified: signing in with a real account, and anything on the phone.
 
+- A13 (user report with APK 1.2, USB debugging authorised by the user): the log of the phone showed that YouTube's formats were found and that the download failed with "ffmpeg is not installed". `ffmpeg` and `ffprobe` never started since the first APK because `build.gradle.kts` excluded the package with five libraries they need (libc++_shared, libcrypto, libandroid-support, libandroid-posix-semaphore, libexpat). YouTube gives video and audio apart, so nothing could be merged; other sites give one file, so they worked. This corrects A8 and A12: the 403 answers and the blocked network exist, but they were not the main cause.
+- A13 change: the task `FfmpegSupport` packs those five libraries (`libsupport.zip.so`), and `bridge.setup` starts both programs once and writes the reason in the log if they fail. When YouTube asks for a session, the engine waits 4, 10, 20 and 40 s before giving up (it was 26 s in all) and the wait can be cancelled.
+- A13 checks on the phone (Xiaomi, Android 17): the 49:33 video of the user at 144p was downloaded, merged and saved in about 65 s, and decoded on the PC without errors; a short video in MP4 and MP3 at 128 kbps; a GIF from another site. Every library reached by the native programs is in the APK (81 checked, none missing). YouTube rejected many of the requests of that night in bursts of 10 to 60 s.
+- A14: the panel shows the formats as buttons and the qualities as a list, and remembers the last format. Seen on the phone in the six editions.
+- A15: `DownloadWidget.kt` and `WidgetArt.kt` draw the scene, `tools/widget_frames.py` the frames (corners and tiles that fit any size). Parts are placed as fractions because launchers report sizes that are not the real ones. Seen in a real widget host inside the app: six editions, six sizes, live progress, and each button opens what it says. NOT verified: the widget in the launcher of the phone and the buttons "Añadir", because they would change the user's home screen.
+- A15 detail: until the app draws it, the widget asks to open the app, because some phones do not start apps in the background.
+- A16: 88 tests passed after the split; `YTDownloader.exe`, `ytdl.exe` and the APK were rebuilt with the new build scripts.
+- A7, what was seen on the phone: engine, share panel (opened with a direct intent, not from the share menu), gallery, settings and Google's sign-in page. Still to confirm: share menu, icon change and notifications.
+
 ## Next step
-Confirm A8b, A12b and the points of A7, then prepare the public repository.
+Confirm A12b, the widget in the launcher and the rest of A7. The public repository waits for the user's word; `transcribir.py` is tracked and would be published with it.

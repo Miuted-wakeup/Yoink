@@ -137,7 +137,7 @@ open class DownloadWidget : AppWidgetProvider() {
             return when (job?.phase) {
                 null, Phase.CANCELLED -> idle(History.entries.firstOrNull()?.title)
                 Phase.DONE -> WidgetState(job.title, "Listo: ya está en tu galería", "Listo: ${job.title}", tone = WidgetState.Tone.SUCCESS)
-                Phase.FAILED -> WidgetState(job.title, "No se pudo: toca para ver por qué", "No se pudo descargar", tone = WidgetState.Tone.ERROR)
+                Phase.FAILED -> WidgetState(job.title, "No se pudo: toca para ver por qué", "No se pudo bajar", tone = WidgetState.Tone.ERROR)
                 else -> {
                     val percent = if (job.percent >= 0) "${job.percent.toInt()} %" else null
                     WidgetState(
