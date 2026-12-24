@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 from typing import TextIO
 
+from desktop.service import FLAG, serve
 from engine.core import (
     ALL_FORMATS,
     AUDIO_QUALITIES,
@@ -566,6 +567,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == [FLAG]:  # the window uses this program as its engine
+        serve()
     try:
         sys.exit(main())
     except KeyboardInterrupt:

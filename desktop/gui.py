@@ -8,8 +8,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 # PyInstaller --windowed sets sys.stdout / sys.stderr to None; guard early.
 if sys.stdout is None:
@@ -17,18 +16,12 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
-from yt_dlp.version import __version__ as YTDLP_VERSION
-
-from engine.core import (
-    AUDIO_QUALITIES,
-    VIDEO_FORMATS,
-    DownloadResult,
-    detect_ffmpeg,
-)
+# Nothing here may load the extractors: they belong to the process of `desktop.service`.
 from desktop import art
 from desktop import theme as look
 from desktop.commands import SHORTCUTS, ConsoleCommands
 from desktop.console import TABS, TITLE_BAR, NaviPane, Terminal
+from desktop.service import Engine, EngineError, extractor_version
 from desktop.widgets import (
     Button,
     Choice,
@@ -39,8 +32,16 @@ from desktop.widgets import (
     StatusLine,
     Toggle,
 )
-from engine.media import AnalysisError, DownloadChoice, MediaAnalysis, clean_message
-from engine.universal import CookieSource, UniversalOptions, analyze_url, download_choice
+from engine.options import (
+    AUDIO_QUALITIES,
+    VIDEO_FORMATS,
+    CookieSource,
+    UniversalOptions,
+    detect_ffmpeg,
+)
+
+if TYPE_CHECKING:
+    from engine.media import DownloadChoice, DownloadResult, MediaAnalysis
 
 AUDIO_QUALITY_LABELS: dict[str, str] = {
     "0": "0 (Mejor VBR)",
@@ -54,7 +55,7 @@ AUDIO_QUALITY_LABELS: dict[str, str] = {
 SESSION_NONE = "Sin cookies"
 SESSION_FILE = "Archivo cookies.txt..."
 SESSION_FIREFOX = "Firefox"
-_CLOSE_WAIT_MS = 10_000
+_ENGINE_REST_MS = 60_000  # without work, before giving its memory back
 
 
 def _get_config_path() -> Path:
@@ -124,13 +125,13 @@ def _format_eta(eta: int | float | None) -> str:
 
 class YTDownloaderApp:
     MARGIN = 26
-    ytdlp_version = YTDLP_VERSION
+    WIDTH = 1200
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Descargador universal · Muted Edition")
         height = max(660, min(780, self.root.winfo_screenheight() - 100))
-        self.root.geometry(f"1200x{height}")
+        self.root.geometry(f"{self.WIDTH}x{height}")
         self.root.minsize(1060, 660)
 
         self._config = _load_config()
@@ -138,14 +139,16 @@ class YTDownloaderApp:
             str(self._config.get("theme")), look.THEMES[look.DEFAULT_THEME]
         )
         self._cancel_event: threading.Event | None = None
-        self._worker: threading.Thread | None = None
+        self._engine = Engine()
+        self._engine_rest: str | None = None  # timer that ends it
         self._worker_running = False
         self._analyzing = False
         self._generation = 0
         self._closed = False
         self._progress_indeterminate = False
         self._started = time.monotonic()
-        self._has_ffmpeg = bool(detect_ffmpeg())
+        self._has_ffmpeg: bool | None = None  # not known yet
+        self.ytdlp_version = extractor_version()
 
         # Analysis results, the inputs that produced them and the rows of the tree.
         self._analyzed: tuple[Any, ...] | None = None
@@ -185,10 +188,14 @@ class YTDownloaderApp:
         self._last_session = SESSION_NONE
 
         self._build_ui()
-        self._style_title_bar()
         self._refresh_controls()
+        self.stage.open(self.WIDTH, height)
+        self._style_title_bar()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.after(300, self._look_for_ffmpeg)
 
+    def _look_for_ffmpeg(self) -> None:
+        self._has_ffmpeg = bool(detect_ffmpeg())
         if not self._has_ffmpeg:
             self._append_log(
                 "warning",
@@ -196,8 +203,7 @@ class YTDownloaderApp:
             )
 
     def _build_ui(self) -> None:
-        self._icon = tk.PhotoImage(file=str(look.ASSETS / "icon.png"))
-        self.root.iconphoto(True, self._icon)
+        self.root.iconphoto(True, tk.PhotoImage(file=str(look.ASSETS / "icon.png")))
         self.stage = stage = Stage(self.root, self._draw)
         stage.pack(fill="both", expand=True)
 
@@ -260,6 +266,7 @@ class YTDownloaderApp:
             stage, self.progress, SHORTCUTS, self.commands.run, self.commands.click,
             self.commands.names,
         )
+        self.terminal.input.trace_add("write", self._on_console_typed)
         self.commands.welcome()
 
         self.log_text = tk.Text(
@@ -337,6 +344,12 @@ class YTDownloaderApp:
         stage.embed(self.urls_text, links)
         stage.embed(self.output_entry, folder)
         stage.embed(self.log_text, log)
+        size, gap = EditionTab.SIZE, 8
+        x, tabs = right - len(self.tabs) * (size + gap) + gap, []
+        for control in self.tabs:
+            tabs.append((control, (x, 12, x + size, 12 + size)))
+            control.frame(tabs[-1][1])
+            x += size + gap
         stage.show_scene()
         stage.place_embedded()
         for level, colour in (
@@ -351,11 +364,8 @@ class YTDownloaderApp:
             stage.write(left, 24, "Descargador universal", "title")
         self._edition_label = stage.write(left, 60, "", "edition", theme.link)
         self._name_edition(None)
-        size, gap = EditionTab.SIZE, 8
-        x = right - len(self.tabs) * (size + gap) + gap
-        for control in self.tabs:
-            control.place((x, 12, x + size, 12 + size))
-            x += size + gap
+        for control, box in tabs:
+            control.place(box)
         self.status.place((left, 72, right, 94))
         for y, title in sections:
             stage.write(left, y, title, "section", theme.link)
@@ -416,8 +426,8 @@ class YTDownloaderApp:
             "elegidas": str(len(self._selected_downloads())),
             "sesión": self.session_var.get().lower().rstrip("."),
             "uptime": f"{hours} h {minutes} min" if hours else f"{minutes} min",
-            "yt-dlp": YTDLP_VERSION,
-            "ffmpeg": "ok" if self._has_ffmpeg else "no encontrado",
+            "yt-dlp": self.ytdlp_version,
+            "ffmpeg": {None: "", True: "ok", False: "no encontrado"}[self._has_ffmpeg],
         }
         folder = Path(self.output_dir_var.get().strip() or _default_output_dir()).expanduser()
         try:
@@ -457,6 +467,30 @@ class YTDownloaderApp:
         if self.urls_text.edit_modified():
             self.urls_text.edit_modified(False)
             self._on_setting_changed(persist=False)
+            if any("://" in url for url in self._get_urls()):
+                self._prepare_engine()
+
+    def _on_console_typed(self, *_args: str) -> None:
+        if "://" in self.terminal.input.get():
+            self._prepare_engine()
+
+    def _prepare_engine(self) -> None:
+        """Start the engine as soon as there is a link, so it is ready for the analysis."""
+        if not self._engine.running:
+            threading.Thread(target=self._engine.start, daemon=True).start()
+        self._rest_engine()
+
+    def _rest_engine(self) -> None:
+        """End the engine after a while without work: it takes more memory than the window."""
+
+        def end() -> None:
+            self._engine_rest = None
+            if not self._worker_running:
+                self._engine.close()
+
+        if self._engine_rest:
+            self.root.after_cancel(self._engine_rest)
+        self._engine_rest = self.root.after(_ENGINE_REST_MS, end)
 
     def _on_setting_changed(self, persist: bool = True) -> None:
         """Links, playlist mode and session define the analysis; changing them outdates it."""
@@ -492,6 +526,8 @@ class YTDownloaderApp:
     def _on_session_selected(self, _event: Any = None) -> None:
         selected = self.session_var.get()
         if selected == SESSION_FILE:
+            from tkinter import filedialog
+
             path = filedialog.askopenfilename(
                 title="Elegir archivo cookies.txt",
                 filetypes=[("Cookies (*.txt)", "*.txt"), ("Todos los archivos", "*.*")],
@@ -541,6 +577,8 @@ class YTDownloaderApp:
         self.urls_text.delete("1.0", "end")
 
     def _browse_folder(self) -> None:
+        from tkinter import filedialog
+
         initial = self.output_dir_var.get().strip() or _default_output_dir()
         if not Path(initial).exists():
             initial = _default_output_dir()
@@ -555,7 +593,13 @@ class YTDownloaderApp:
         try:
             os.startfile(str(target))
         except Exception as exc:
-            messagebox.showerror("Error", f"No se pudo abrir la carpeta:\n{exc}")
+            self._warn("Error", f"No se pudo abrir la carpeta:\n{exc}", "showerror")
+
+    @staticmethod
+    def _warn(title: str, message: str, kind: str = "showwarning") -> None:
+        from tkinter import messagebox
+
+        getattr(messagebox, kind)(title, message)
 
     def _append_log(self, level: str, message: str) -> None:
         tag = level if level in {"info", "success", "warning", "error"} else "info"
@@ -598,8 +642,8 @@ class YTDownloaderApp:
 
     def _set_busy(self, busy: bool) -> None:
         self._worker_running = busy
-        self.progress.set_busy(busy)
         self._refresh_controls()
+        self._rest_engine()
 
     def _set_indeterminate(self, active: bool) -> None:
         if active != self._progress_indeterminate:
@@ -620,7 +664,7 @@ class YTDownloaderApp:
             return
         urls = self._get_urls()
         if not urls:
-            messagebox.showwarning("Faltan links", "Pega al menos un link.")
+            self._warn("Faltan links", "Pega al menos un link.")
             return
 
         self._clear_results()
@@ -646,21 +690,15 @@ class YTDownloaderApp:
                     return
                 analysis, error = None, None
                 try:
-                    analysis = analyze_url(
-                        url, cookies=cookies, allow_playlist=allow_playlist, log_cb=_on_log,
-                        cancel_event=cancel,
-                    )
-                except AnalysisError as exc:
+                    analysis = self._engine.analyze(url, cookies, allow_playlist, _on_log)
+                except EngineError as exc:
                     error = str(exc)
-                except Exception as exc:
-                    error = f"No se pudo analizar el link: {clean_message(str(exc))}"
                 self._post(
                     self._add_result, generation, url, analysis, error, position, len(urls)
                 )
             self._post(self._finish_analysis, generation)
 
-        self._worker = threading.Thread(target=_worker, daemon=True)
-        self._worker.start()
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _choice_label(self, analysis: MediaAnalysis, choice: DownloadChoice) -> str:
         label = choice.label
@@ -742,11 +780,11 @@ class YTDownloaderApp:
             return
         downloads = self._selected_downloads()
         if not downloads:
-            messagebox.showwarning("Sin selección", "Elige al menos una opción de la lista.")
+            self._warn("Sin selección", "Elige al menos una opción de la lista.")
             return
         out_str = self.output_dir_var.get().strip()
         if not out_str:
-            messagebox.showwarning("Carpeta inválida", "Selecciona una carpeta de destino.")
+            self._warn("Carpeta inválida", "Selecciona una carpeta de destino.")
             return
 
         output_dir = Path(out_str).expanduser()
@@ -771,6 +809,8 @@ class YTDownloaderApp:
             self._post(self._append_log, level, msg)
 
         def _worker() -> None:
+            from engine.media import DownloadResult
+
             results: list[DownloadResult] = []
             total = len(downloads)
             for position, (analysis, choice) in enumerate(downloads, start=1):
@@ -783,19 +823,15 @@ class YTDownloaderApp:
                     self._post(self._handle_progress, info)
 
                 try:
-                    result = download_choice(
-                        analysis, choice, output_dir, options,
-                        progress_cb=_on_progress, log_cb=_on_log, cancel_event=cancel,
-                    )
-                except Exception as exc:
-                    error = clean_message(str(exc))
-                    _on_log("error", error)
-                    result = DownloadResult(url=analysis.url, success=False, error=error)
+                    result = self._engine.download(
+                        analysis, choice, output_dir, options, _on_progress, _on_log)
+                except EngineError as exc:
+                    _on_log("error", str(exc))
+                    result = DownloadResult(url=analysis.url, success=False, error=str(exc))
                 results.append(result)
             self._post(self._finish_download, results, total)
 
-        self._worker = threading.Thread(target=_worker, daemon=True)
-        self._worker.start()
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _handle_progress(self, info: dict[str, Any]) -> None:
         idx = info.get("index", 1)
@@ -834,7 +870,8 @@ class YTDownloaderApp:
             return
         self._cancel_event.set()
         if self._analyzing:
-            # A running probe cannot be interrupted: discard whatever it returns later.
+            # A running probe cannot be interrupted: leave that engine and discard what it returns.
+            self._engine.close()
             self._generation += 1
             self._analyzing = False
             self._clear_results()
@@ -843,6 +880,7 @@ class YTDownloaderApp:
             self._append_log("warning", "Análisis cancelado.")
             self._set_busy(False)
         else:
+            self._engine.cancel()
             self.cancel_btn.configure(state="disabled")
             self._say("Cancelando descarga...", "busy")
             self._append_log("warning", "Solicitud de cancelación enviada...")
@@ -885,27 +923,17 @@ class YTDownloaderApp:
             return
         self._persist_settings()
         self._closed = True
-        self._set_indeterminate(False)
-        downloading = self._worker_running and not self._analyzing
         if self._cancel_event:
             self._cancel_event.set()
-        if downloading:
-            # Give the download a moment to stop and remove its staging folder.
-            self.root.withdraw()
-            self._await_worker(_CLOSE_WAIT_MS)
-        else:
-            self.root.destroy()
-
-    def _await_worker(self, remaining_ms: int) -> None:
-        if remaining_ms > 0 and self._worker and self._worker.is_alive():
-            self.root.after(100, self._await_worker, remaining_ms - 100)
-        else:
-            self.root.destroy()
+        self._engine.close()  # it cancels the download in progress and removes its files
+        self.root.destroy()
 
 
 def main() -> None:
     root = tk.Tk()
+    root.withdraw()  # until everything is drawn
     YTDownloaderApp(root)
+    look.reveal(root)
     root.mainloop()
 
 

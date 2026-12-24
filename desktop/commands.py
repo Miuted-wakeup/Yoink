@@ -4,21 +4,23 @@ from __future__ import annotations
 
 import tkinter as tk
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from desktop import theme as look
-from engine.core import AUDIO_QUALITIES, VIDEO_FORMATS
-from engine.media import DownloadChoice, MediaAnalysis, MediaKind
+from engine.options import AUDIO_QUALITIES, VIDEO_FORMATS
+
+if TYPE_CHECKING:
+    from engine.media import DownloadChoice, MediaAnalysis
 
 SHORTCUTS = (("F1", "ayuda"), ("F2", "mp4"), ("F3", "mp3"), ("F4", "gif"), ("F5", "imagen"),
              ("F6", "pegar"), ("F7", "carpeta"), ("F8", "abrir"), ("F9", "ajustes"),
              ("Esc", "cancelar"))
 
 KINDS: dict[str, Callable[[DownloadChoice], bool]] = {
-    "mp4": lambda choice: choice.kind is MediaKind.VIDEO,
+    "mp4": lambda choice: choice.kind == "video",
     "mp3": lambda choice: choice.target == "mp3",
-    "gif": lambda choice: choice.kind is MediaKind.GIF,
-    "imagen": lambda choice: choice.kind is MediaKind.IMAGE,
+    "gif": lambda choice: choice.kind == "gif",
+    "imagen": lambda choice: choice.kind == "image",
 }
 
 HELP = (

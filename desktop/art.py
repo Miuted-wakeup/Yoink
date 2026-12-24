@@ -266,7 +266,14 @@ def ruby(pen: Pen, x: float, y: float, r: float) -> None:
 # --- Props ------------------------------------------------------------------
 
 
-@lru_cache(maxsize=16)
+def enlarged(picture: Image.Image, size: tuple[int, int], area: tuple[int, int, int, int],
+             resample: int = Image.BICUBIC) -> Image.Image:
+    """The part `area` of the picture resized to `size`, without working on the rest."""
+    x, y = picture.width / size[0], picture.height / size[1]
+    x0, y0, x1, y1 = area
+    return picture.resize((x1 - x0, y1 - y0), resample, (x0 * x, y0 * y, x1 * x, y1 * y))
+
+
 def _source(name: str) -> Image.Image:
     with Image.open(ASSETS / "props" / f"{name}.png") as picture:
         return picture.convert("RGBA")
@@ -319,9 +326,13 @@ def _barcode(width: int, height: int, ink: str) -> Image.Image:
 def _bloom(shape: Image.Image, colour: str, radius: float, strength: float) -> Image.Image:
     """Light around a shape, given as an alpha mask."""
     light = Image.new("RGBA", shape.size, colour)
-    light.putalpha(shape.filter(ImageFilter.GaussianBlur(radius)).point(
-        lambda value: min(255, round(value * strength))))
+    light.putalpha(_bloom_mask(shape, radius, strength))
     return light
+
+
+def _bloom_mask(shape: Image.Image, radius: float, strength: float) -> Image.Image:
+    return shape.filter(ImageFilter.GaussianBlur(radius)).point(
+        lambda value: min(255, round(value * strength)))
 
 
 # --- Borders between the panel and the character -----------------------------
@@ -338,22 +349,30 @@ def _paste(scene: Any, picture: Image.Image, x: float, y: float, shadow: int = 0
     scene.image.paste(picture, place, picture)
 
 
-def _sheet(scene: Any, outline: list[Point], shadow: int = 170) -> Image.Image:
-    """Fill the data side up to an irregular border; `outline` is that border, top to bottom."""
+def _sheet(scene: Any, outline: list[Point], shadow: int = 170) -> tuple[Image.Image, int]:
+    """Fill the data side up to an irregular border; `outline` is that border, top to bottom.
+
+    Returns the mask of the border and its position; the data side continues beyond it.
+    """
     width, height, scale = scene.width, scene.height, 2
-    outer = scene.data[1] if scene.data[0] else 0
-    points = [(x * scale, y * scale) for x, y in outline]
-    mask = Image.new("L", (width * scale, height * scale), 0)
-    ImageDraw.Draw(mask).polygon(
-        [(outer * scale, 0), *points, (outer * scale, height * scale)], fill=255)
-    mask = mask.resize((width, height), Image.LANCZOS)
+    room = 42  # reach of the shadow
+    left = max(0, math.floor(min(x for x, _y in outline)) - room)
+    right = min(width, math.ceil(max(x for x, _y in outline)) + room)
+    at_right = scene.data[0] > 0
+    outer = (right - left + 1) * scale if at_right else -scale
+    points = [((x - left) * scale, y * scale) for x, y in outline]
+    mask = Image.new("L", ((right - left) * scale, height * scale), 0)
+    ImageDraw.Draw(mask).polygon([(outer, 0), *points, (outer, height * scale)], fill=255)
+    mask = mask.resize((right - left, height), Image.LANCZOS)
     dark = mask.filter(ImageFilter.GaussianBlur(13)).point(lambda value: value * shadow // 255)
-    scene.image.paste("#000000", (0, 0), dark)
-    scene.image.paste(scene.theme.sheet, (0, 0), mask)
-    return mask
+    scene.image.paste("#000000", (left, 0), dark)
+    scene.image.paste(scene.theme.sheet, (left, 0), mask)
+    scene.image.paste(scene.theme.sheet, (right, 0, width, height) if at_right
+                      else (0, 0, left, height))
+    return mask, left
 
 
-def _damask(width: int, height: int) -> Image.Image:
+def _damask(width: int, height: int, start: int = 0) -> Image.Image:
     """Alpha mask of the wallpaper of the Rias panel: rhombuses with a small flower."""
     size = 46
     pen = Pen(size, size)
@@ -367,7 +386,7 @@ def _damask(width: int, height: int) -> Image.Image:
             pen.line(curve((c, c), (c + math.cos(b) * 9, c + math.sin(b) * 9), tip, 10), "#ffffff", .7)
     tile = pen.image().getchannel("A")
     cloth = Image.new("L", (width, height))
-    for x in range(0, width, size):
+    for x in range(-start % size - size, width, size):
         for y in range(0, height, size):
             cloth.paste(tile, (x, y))
     return cloth
@@ -391,24 +410,28 @@ def _wing(pen: Pen, x: float, y: float, k: float, up: int, side: int) -> None:
 
 
 def _rias(scene: Any) -> None:
-    x, width, height, accent = scene.data[0], scene.width, scene.height, scene.theme.accent
+    x, height, accent = scene.data[0], scene.height, scene.theme.accent
     waist = curve((x + 26, 0), (x - 26, height * .5), (x + 26, height), 80)
-    mask = _sheet(scene, waist, 210)
+    mask, start = _sheet(scene, waist, 210)
     # Velvet: lighter above, with the pattern and a red light that comes from the character.
+    width = scene.width - start
     ramp = Image.linear_gradient("L").resize((width, height))
     velvet = Image.composite(Image.new("RGB", (width, height), "#0b0407"),
                              Image.new("RGB", (width, height), "#2b0a15"), ramp)
-    velvet.paste(accent, (0, 0), _damask(width, height).point(lambda value: value * 26 // 255))
+    velvet.paste(accent, (0, 0),
+                 _damask(width, height, start).point(lambda value: value * 26 // 255))
     reach = round(height * .95)
-    light = ImageOps.invert(Image.radial_gradient("L")).resize((reach, reach * 2))
-    velvet.paste(accent, (x - reach // 2, height // 2 - reach),
-                 light.point(lambda value: max(0, value - 74) * 62 // 181))
+    left, top = start - x + reach // 2, reach - height // 2  # part of the light that is seen
+    light = enlarged(ImageOps.invert(Image.radial_gradient("L")), (reach, reach * 2),
+                     (left, top, reach, min(reach * 2, top + height)))
+    velvet.paste(accent, (0, 0), light.point(lambda value: max(0, value - 74) * 62 // 181))
     circle = emblem(460)
     place = (width - 268, height - 292)
     velvet.paste("#ff3148", place, circle.filter(ImageFilter.GaussianBlur(7)).point(
         lambda value: value * 40 // 255))
     velvet.paste("#ff5e6c", place, circle.point(lambda value: value * 46 // 255))
-    scene.image.paste(velvet, (0, 0), mask)
+    scene.image.paste(velvet.crop((0, 0, *mask.size)), (start, 0), mask)
+    scene.image.paste(velvet.crop((mask.width, 0, width, height)), (start + mask.width, 0))
 
     pen, middle = Pen(150, height), 75
     local = [(px - x + middle, py) for px, py in waist]
@@ -490,10 +513,11 @@ def _maka(scene: Any) -> None:
 def _schooldays(scene: Any) -> None:
     x, height, theme = scene.data[1], scene.height, scene.theme
     _sheet(scene, [(x, 0), (x, height)], 120)
-    draw = ImageDraw.Draw(scene.image)
-    for y in range(74 + 27, height, 27):  # ruled notebook page
-        draw.line((0, y, x - 1, y), fill=mix(theme.sheet, "#9db3d6", .24))
-    draw.line((x - 9, 0, x - 9, height), fill=mix(theme.sheet, theme.accent, .4))
+    scene.bands = [((0, y, x, y + 1), mix(theme.sheet, "#9db3d6", .24))
+                   for y in range(74 + 27, height, 27)]  # ruled notebook page
+    scene.bands.append(((x - 9, 0, x - 8, height), mix(theme.sheet, theme.accent, .4)))
+    for box, colour in scene.bands:
+        scene.image.paste(colour, box)
     cut = 214
     _paste(scene, prop("drip", 158), x - 37, cut - 6)
     knife = prop("knife", 246, -36)
@@ -565,7 +589,6 @@ def title_mark(key: str, width: int, theme: Any) -> Image.Image:
     return pen.image()
 
 
-@lru_cache(maxsize=4)
 def emblem(size: int) -> Image.Image:
     """Alpha mask of the Gremory magic circle."""
     with Image.open(ASSETS / "gremory.png") as source:
@@ -576,8 +599,6 @@ def backdrop(theme: Any, size: int) -> Image.Image:
     """Emblem behind the sprite of the empty list."""
     if theme.key == "maka":
         return prop("moon", size)
-    if theme.key == "rias":
-        return magic_circle(theme, size, 0)
     if theme.key == "rebecca":
         image = Image.new("RGBA", (round(size * 1.7), size))
         stripes = _hazard(image.width, size // 5, theme.accent, 17)
@@ -588,11 +609,19 @@ def backdrop(theme: Any, size: int) -> Image.Image:
     return stain(round(size * 1.38), size, theme.accent if theme.key == "riyo" else None)
 
 
-def magic_circle(theme: Any, size: int, angle: float) -> Image.Image:
-    """Gremory circle lit from inside, turned `angle` degrees."""
-    shape = emblem(size)
-    if angle:
-        shape = shape.rotate(angle, Image.BICUBIC)
-    image = _bloom(shape, theme.accent, 5, .8)
-    image.alpha_composite(_bloom(shape, "#ff5868", .3, .95))
-    return image
+class MagicCircle:
+    """Gremory circle lit from inside, which turns.
+
+    The glow turns at a quarter of its size and the lines, without smoothing, at twice theirs: it
+    looks the same as turning both in their size and costs a fifth.
+    """
+
+    def __init__(self, theme: Any, size: int) -> None:
+        self._size, self._colour = (size, size), theme.accent
+        self._glow = _bloom_mask(emblem(size), 5, .8).resize((size // 4, size // 4), Image.BOX)
+        self._lines = _bloom_mask(emblem(size * 2), .6, .95)
+
+    def draw(self, picture: Image.Image, x: int, y: int, angle: float) -> None:
+        glow = self._glow.rotate(angle, Image.BICUBIC).resize(self._size, Image.BICUBIC)
+        picture.paste(self._colour, (x, y), glow)
+        picture.paste("#ff5868", (x, y), self._lines.rotate(angle).reduce(2))

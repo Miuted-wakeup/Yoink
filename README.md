@@ -48,7 +48,7 @@ YouTube rechaza por ratos las peticiones de algunas redes y pide una sesión inc
 
 ## Programa de escritorio
 
-La ventana tiene seis ediciones: **Rias**, **Riyo**, **Rebecca**, **Maka**, **School Days** y **Lain**. Cada una tiene su personaje, sus colores y un panel con adornos de su serie. Se cambian con los retratos en pixel art de la parte superior y la elección se recuerda. Las animaciones se desactivan si Windows tiene apagados los efectos de animación.
+La ventana tiene seis ediciones: **Rias**, **Riyo**, **Rebecca**, **Maka**, **School Days** y **Lain**. Cada una tiene su personaje, sus colores y un panel con adornos de su serie. Se cambian con los retratos en pixel art de la parte superior y la elección se recuerda. Para no gastar procesador, los personajes se quedan quietos unos segundos después de que dejas de usar la ventana y vuelven a moverse en cuanto pasas el ratón por ella. Las animaciones se desactivan del todo si Windows tiene apagados los efectos de animación.
 
 En la lista, un clic elige una opción por link; con Ctrl + clic (o clic en la marca) se eligen varias. La marca rellena indica lo que se va a descargar.
 
@@ -79,6 +79,7 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 - El icono, la entrada del menú de compartir, el widget y la pantalla de carga siguen la edición elegida. El icono cambia al salir de la aplicación.
 - El contenido que exige una cuenta, o YouTube cuando rechaza la red, puede necesitar que inicies sesión en Ajustes o importes un `cookies.txt`. La sesión se guarda solo en el celular.
 - Si un sitio deja de funcionar, usa «Actualizar motor» en Ajustes.
+- **Consumo**: los personajes descansan 11 segundos después del último toque y, al salir, la aplicación se cierra sola si no tiene nada pendiente. Así no usa memoria ni batería en segundo plano.
 
 ![Widgets grande y pequeño de cada edición](docs/widgets.jpg)
 
@@ -97,7 +98,7 @@ El APK se firma con la clave de depuración del equipo donde se compila: sirve p
 Puedes usar cualquiera de estas tres formas, con los mismos flags:
 
 - `.\ytdl.cmd ...` (usa el entorno `.venv` y se puede llamar desde cualquier carpeta)
-- `.\dist\ytdl.exe ...` (ejecutable autónomo que no depende de Python)
+- `.\dist\YTDownloader\ytdl.exe ...` (ejecutable que no depende de Python)
 - `.\.venv\Scripts\python.exe -m desktop.cli ...` (desde la carpeta del proyecto)
 
 Sin `-f`, se analiza el link y se descarga la opción recomendada. Con `-f mp4|mkv|webm|mp3|m4a|wav|flac|opus` se descarga directamente con `yt-dlp`. `-f original|jpg|png|gif` analiza el link y busca ese formato. `-q` acepta `best` o una altura en píxeles.
@@ -147,13 +148,11 @@ Si ejecutas `ytdl.cmd` sin argumentos (o con `--interactive`), el asistente pide
 
 ## Generar los ejecutables
 
-Crea o actualiza `dist\YTDownloader.exe` y `dist\ytdl.exe` ejecutando:
-
 ```powershell
 .\desktop\build.ps1
 ```
 
-Con `-GuiOnly` se compila solo el programa con ventana.
+Crea o actualiza la carpeta `dist\YTDownloader`, con el programa (`YTDownloader.exe`) y la herramienta de terminal (`ytdl.exe`). Comparten librerías y el programa usa la herramienta como motor de descargas: para moverlo o compartirlo, copia la carpeta completa.
 
 ## Transcriptor (`transcribir.py`)
 

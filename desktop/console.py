@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, NamedTuple
 
 from PIL import Image, ImageChops
 
 from desktop import theme as look
+from desktop.screen import Picture, Surface
 
 TITLE_BAR = "#2e2e2e"
 TABS = 36  # height of the tab strip
@@ -37,13 +38,14 @@ class ConsoleScene(look.Scene):
         light = Image.blend(Image.new("RGB", light.size), light, 0.3)
         area = (0, 0, *light.size)
         self.image.paste(ImageChops.add(self.image.crop(area), light), area)
-        self.image.paste(TITLE_BAR, (0, 0, width, TABS))
+        self.bands = [((0, 0, width, TABS), TITLE_BAR)]
+        self.image.paste(TITLE_BAR, self.bands[0][0])
 
 
-def scanlines(width: int, height: int) -> Image.Image:
-    """Dark lines of the retro terminal effect."""
+def scanlines(width: int, height: int, top: int = 0) -> Image.Image:
+    """Dark lines of the retro terminal effect, from the row `top` of the window."""
     column = Image.new("L", (1, height))
-    column.putdata([64 if y % 3 == 2 else 0 for y in range(height)])
+    column.putdata([64 if y % 3 == 2 else 0 for y in range(top, top + height)])
     lines = Image.new("RGBA", (width, height), "#000000")
     lines.putalpha(column.resize((width, height), Image.NEAREST))
     return lines
@@ -71,8 +73,7 @@ def sweep_segments(clock: float, cells: int, block: int = 5) -> list["Segment"]:
 Segment = tuple[str, str]  # text and role, see Terminal.colours
 
 
-@dataclass
-class Line:
+class Line(NamedTuple):
     segments: list[Segment]
     tail: list[Segment] | None = None  # aligned to the right after a row of dots
     action: str = ""  # sent to `on_click` when the line is clicked
@@ -97,16 +98,20 @@ class Terminal:
         self.history: list[str] = []
         self._recall = 0
         self._scroll = 0  # rows hidden below
-        self._clock = 0.0
         self._pending = False
         self._actions: dict[int, str] = {}
         self._cursor = 0
+        self._lit = True  # the cursor
+        self._typed: tuple[str, int] | None = None  # text and cursor shown in the prompt
+        self._prompt_at: tuple[int, int] | None = None  # its first row on screen and its rows
+        self._live_at: tuple[int, int, int] | None = None  # place and columns of the bar
+        self._chips: list[int] = []
         # The keyboard belongs to a one-pixel native entry, which gives the prompt the usual
         # editing keys, accents and paste; the canvas shows its content.
         self.input = tk.StringVar()
         self.entry = tk.Entry(stage, textvariable=self.input, bd=0, highlightthickness=0,
                               relief="flat", bg=stage.theme.sheet, fg=stage.theme.sheet)
-        self.input.trace_add("write", lambda *_args: self.refresh(bottom=True))
+        self.input.trace_add("write", lambda *_args: self._on_typed())
         for keys, command in (("<Return>", self._submit), ("<Up>", lambda: self._browse(-1)),
                               ("<Down>", lambda: self._browse(1)), ("<Tab>", self._complete)):
             self.entry.bind(keys, lambda _event, run=command: (run(), "break")[1])
@@ -115,14 +120,20 @@ class Terminal:
                             lambda _event, name=name: (self.on_command(name), "break")[1])
         self.entry.bind("<Control-c>", lambda _event: (self.on_command("cancelar"), "break")[1])
         self.entry.bind("<Control-l>", lambda _event: (self.clear(), "break")[1])
-        self.entry.bind("<KeyRelease>", lambda _event: self.refresh())
+        self.entry.bind("<KeyRelease>", lambda _event: self._on_typed())
         self.entry.bind("<Button-1>", lambda _event: "break")
-        self.entry.bind("<FocusIn>", lambda _event: self.refresh())
         stage.bind("<MouseWheel>", self._on_wheel, add="+")
         stage.bind("<Button-1>", self._on_click, add="+")
         stage.bind("<Button-3>", self._on_paste, add="+")
         stage.tag_bind("term-link", "<Enter>", lambda _event: stage.configure(cursor="hand2"))
         stage.tag_bind("term-link", "<Leave>", lambda _event: stage.configure(cursor=""))
+        for index, (_key, name) in enumerate(self.shortcuts):
+            tag = f"shortcut{index}"
+            stage.tag_bind(tag, "<Enter>", lambda _event, index=index: stage.itemconfigure(
+                self._chips[index], fill=BRIGHT))
+            stage.tag_bind(tag, "<Leave>", lambda _event, index=index: stage.itemconfigure(
+                self._chips[index], fill=stage.theme.accent))
+            stage.tag_bind(tag, "<Button-1>", lambda _event, name=name: self.on_command(name))
         stage.parts.append(self)
 
     @property
@@ -130,6 +141,9 @@ class Terminal:
         return self.box[2] > self.box[0]
 
     # --- Output ---
+
+    def release(self) -> None:
+        self.box = (0, 0, 0, 0)
 
     def print(self, *segments: Segment | str, tail: list[Segment] | None = None,
               action: str = "") -> None:
@@ -147,8 +161,13 @@ class Terminal:
         self.refresh(bottom=True)
 
     def work(self, text: str | None) -> None:
+        """Show the bar with a text beside it; None when the work ends."""
+        running = self.live is not None and text is not None and self._live_at is not None
         self.live = text
-        self.refresh(bottom=True)
+        if running and self.active and not self._pending:
+            self._draw_live()
+        else:
+            self.refresh(bottom=True)
 
     @property
     def prompt(self) -> str:
@@ -173,7 +192,7 @@ class Terminal:
         }
         self._cell = stage.fonts["body"].measure("0")
         self.entry.configure(font=stage.fonts["small"], insertwidth=0)
-        stage.create_window(0, stage.winfo_height() - 1, window=self.entry, width=1, height=1,
+        stage.create_window(0, stage.scene.height - 1, window=self.entry, width=1, height=1,
                             anchor="nw")
         self.entry.focus_set()
 
@@ -183,6 +202,7 @@ class Terminal:
         used = sum(len(key) + len(name) + 2 for key, name in self.shortcuts)
         gap = min(2, max(0, (room - used - 1) // max(1, len(self.shortcuts) - 1)))
         x += self._cell
+        self._chips = []
         for index, (key, name) in enumerate(self.shortcuts):
             tag = f"shortcut{index}"
             stage.write(x, top + 11, key, "body", theme.text, tags=("term-link", tag))
@@ -192,13 +212,9 @@ class Terminal:
                                           fill=theme.accent, tags=("term-link", tag))
             stage.write(x + width // 2, top + 11, name, "body", theme.on_accent, "center",
                         ("term-link", tag))
-            stage.tag_bind(tag, "<Enter>", lambda _event, item=chip: stage.itemconfigure(
-                item, fill=BRIGHT))
-            stage.tag_bind(tag, "<Leave>", lambda _event, item=chip: stage.itemconfigure(
-                item, fill=theme.accent))
-            stage.tag_bind(tag, "<Button-1>", lambda _event, name=name: self.on_command(name))
+            self._chips.append(chip)
             x += width + self._cell * gap
-        stage.steppers.append(self)
+        stage.movers.append(self)
         self._draw()
 
     def refresh(self, bottom: bool = False) -> None:
@@ -208,6 +224,19 @@ class Terminal:
         if self.active and not self._pending:
             self._pending = True
             self.stage.after_idle(self._draw)
+
+    def _on_typed(self) -> None:
+        """Only the prompt changes while typing, unless it needs another row."""
+        typed = (self.input.get().replace("\n", " "), self.entry.index("insert"))
+        if typed == self._typed or not self.active or self._pending or self.live is not None:
+            return
+        rows = self._prompt_rows(typed[0])
+        if self._scroll == 0 and self._prompt_at and self._prompt_at[1] == len(rows):
+            self.stage.delete("term-prompt")
+            self._draw_prompt(rows, typed)
+            self.stage.sink("term-prompt")
+        else:
+            self.refresh(bottom=True)
 
     def _coloured(self, command: str) -> list[Segment]:
         """Command in yellow and links in the colour of the edition, as PSReadLine does."""
@@ -241,73 +270,97 @@ class Terminal:
                 room -= len(text)
         return rows
 
+    @property
+    def _columns(self) -> int:
+        return (self.box[2] - self.box[0] - self.PAD * 2) // self._cell
+
+    def _prompt_rows(self, typed: str) -> list[list[Segment]]:
+        return self._rows(Line([(self.prompt, "text"), *self._coloured(typed)]), self._columns)
+
     def _draw(self) -> None:
         self._pending = False
         if not self.active:
             return
         stage = self.stage
         stage.delete("term")
-        x0, y0, x1, y1 = self.box
-        left, columns = x0 + self.PAD, (x1 - x0 - self.PAD * 2) // self._cell
+        x0, y0, _x1, y1 = self.box
+        columns = self._columns
         capacity = (y1 - self.ROW - 12 - y0) // self.ROW
         rows = [(row, line.action) for line in self.lines for row in self._rows(line, columns)]
-        typed = self.input.get().replace("\n", " ")
-        cursor = None
-        if self.live is None:
-            start = len(rows)
-            prompt = Line([(self.prompt, "text"), *self._coloured(typed)])
-            rows += [(row, "") for row in self._rows(prompt, columns)]
-            cursor = divmod(len(self.prompt) + self.entry.index("insert"), columns)
-            cursor = (start + cursor[0], cursor[1])
-        else:
-            rows.append(([], ""))
-        self._scroll = max(0, min(self._scroll, len(rows) - capacity))
-        first = max(0, len(rows) - capacity - self._scroll)
+        output, typed = len(rows), self.input.get().replace("\n", " ")
+        below = [[]] if self.live is not None else self._prompt_rows(typed)
+        total = output + len(below)
+        self._scroll = max(0, min(self._scroll, total - capacity))
+        first = max(0, total - capacity - self._scroll)
         self._actions = {}
         self._first_y = y0 + self.ROW // 2
-        measure = stage.fonts["body"].measure
         for index, (row, action) in enumerate(rows[first : first + capacity]):
-            x, y = left, self._first_y + index * self.ROW
             if action:
                 self._actions[index] = action
-            tags = ("term", "term-link") if action else ("term",)
-            for text, role in row:
-                stage.write(x, y, text, "body", self.colours[role], tags=tags,
-                            glow=role in ("title", "bright"))
-                x += measure(text)
-        self._live_at = None
-        if self.live is not None and self._scroll == 0:
-            self._live_at = (left, self._first_y + (len(rows) - 1 - first) * self.ROW, columns)
-            self._draw_live()
+            self._draw_row(row, index, ("term", "term-link") if action else ("term",))
+        self._live_at = self._prompt_at = None
         self._cursor = 0
-        if cursor and first <= cursor[0] < first + capacity:
-            x = left + cursor[1] * self._cell
-            y = self._first_y + (cursor[0] - first) * self.ROW + 8
-            self._cursor = stage.create_line(x, y, x + self._cell, y, width=2, tags="term",
-                                             fill=self.colours["text"])
-        stage.tag_raise("overlay")
+        if self.live is not None and self._scroll == 0:
+            self._live_at = (x0 + self.PAD, self._first_y + (output - first) * self.ROW, columns)
+            self._draw_live()
+        elif self.live is None:
+            self._prompt_at = (output - first, len(below))
+            self._draw_prompt(below, (typed, self.entry.index("insert")), capacity)
+        stage.sink("term")
+
+    def _draw_row(self, row: list[Segment], index: int, tags: tuple[str, ...]) -> None:
+        stage, x = self.stage, self.box[0] + self.PAD
+        for text, role in row:
+            stage.write(x, self._first_y + index * self.ROW, text, "body", self.colours[role],
+                        tags=tags, glow=role in ("title", "bright"))
+            x += stage.fonts["body"].measure(text)
+
+    def _draw_prompt(self, rows: list[list[Segment]], typed: tuple[str, int],
+                     capacity: int | None = None) -> None:
+        """Prompt with what is typed in it and the cursor, from the row in `_prompt_at`."""
+        self._typed, start = typed, self._prompt_at[0]
+        tags = ("term", "term-prompt")
+        for index, row in enumerate(rows, start):
+            if capacity is None or 0 <= index < capacity:
+                self._draw_row(row, index, tags)
+        row, column = divmod(len(self.prompt) + typed[1], self._columns)
+        self._cursor, self._lit = 0, True
+        if capacity is None or 0 <= start + row < capacity:
+            x = self.box[0] + self.PAD + column * self._cell
+            y = self._first_y + (start + row) * self.ROW + 8
+            self._cursor = self.stage.create_line(x, y, x + self._cell, y, width=2, tags=tags,
+                                                  fill=self.colours["text"])
 
     def _draw_live(self) -> None:
         stage = self.stage
         stage.delete("term-live")
         x, y, columns = self._live_at
         cells = min(40, columns // 3)
-        bar = (sweep_segments(self._clock, cells) if self.progress.indeterminate
+        bar = (sweep_segments(time.perf_counter(), cells) if self.progress.indeterminate
                else bar_segments(self.progress.value, cells))
         room = (columns - cells - 4) * self._cell
         for text, role in [*bar, (" " + stage.fit(self.live, "body", room), "text")]:
             stage.write(x, y, text, "body", self.colours[role], tags=("term", "term-live"))
             x += stage.fonts["body"].measure(text)
+        stage.sink("term-live")
 
-    def step(self, elapsed: float) -> None:
-        before, self._clock = self._clock, self._clock + elapsed
+    @property
+    def PACE(self) -> int:  # noqa: N802  (a constant in the other movers)
+        return 8 if self.live is None else 2
+
+    def moves(self, awake: bool) -> bool:
         if self.live is not None:
-            if self._live_at and int(before * 8) != int(self._clock * 8):
-                self._draw_live()
-                self.stage.tag_raise("overlay")
-        elif self._cursor and self.stage.animated:
-            self.stage.itemconfigure(
-                self._cursor, state="hidden" if int(self._clock / 0.53) % 2 else "normal")
+            return self._live_at is not None and self.progress.indeterminate
+        # It rests with the cursor lit.
+        return self._cursor != 0 and (awake and self.stage.animated or not self._lit)
+
+    def step(self, _now: float) -> None:
+        if self.live is not None:
+            self._draw_live()
+        else:
+            self._lit = not self._lit
+            self.stage.itemconfigure(self._cursor, state="normal" if self._lit else "hidden")
+        self.stage.update_idletasks()
 
     # --- Input ---
 
@@ -358,31 +411,32 @@ class Terminal:
 class NaviPane:
     """Right pane: Lain's portrait and live data about the work in progress."""
 
-    FRAMES = 48
     FRAME_TIME = 0.12
     CLEAR_FRAME = 12  # shown when Windows animations are off
     ROW = 21
+    PACE = 2
+    MINUTE = 60_000
 
     def __init__(self, stage: Any, info: Callable[[], dict[str, Any]]) -> None:
         self.stage, self.info = stage, info
-        self._frames: list[Image.Image] = []
-        self._clock = self._refresh = 0.0
+        self._picture = Picture(stage)
+        self._film: look.Film | None = None
+        self._steps = 0
+        self._timer: str | None = None
 
     def place(self, box: tuple[int, int, int, int]) -> None:
         stage, theme = self.stage, self.stage.theme
         x0, y0, x1, y1 = box
         stage.create_line(x0, y0, x0, y1, fill=DIVIDER, width=2)
-        if not self._frames:
-            self._frames = look.strip_frames("lain-glitch.jpg", self.FRAMES)
-
-        source = self._frames[0]
+        self._film = self._film or look.Film()
+        first = self._film.frame(self.CLEAR_FRAME)
         width = min(round((x1 - x0) * 0.62), 264)
-        height = round(source.height * width / source.width)
-        self._photos = [stage.photo(frame.resize((width, height), Image.BILINEAR))
-                        for frame in self._frames]
+        height = round(first.height * width / first.width)
         left, top = (x0 + x1 - width) // 2, y0 + 16
-        self._portrait = stage.create_image(left, top, anchor="nw")
-        self._index = -1
+        self._veil = scanlines(width, height, top)
+        portrait = Surface(width, height)
+        portrait.load(self._seen(first))
+        self._picture.show(portrait, left, top)
         self._draw_corners(left - 4, top - 4, left + width + 3, top + height + 3)
 
         y = top + height + 22
@@ -405,9 +459,14 @@ class NaviPane:
         if y + self.ROW < y1 - 8:
             stage.write(margin, y + self.ROW, "protocol 7 // wired", fill=QUIET)
         self._width = end - column
-        self._refresh = 0.0
-        stage.steppers.append(self)
-        self.step(0.0)
+        stage.movers.append(self)
+        self.refresh()
+
+    def _seen(self, frame: Image.Image) -> Image.Image:
+        """A frame in its final size, behind the lines of the screen."""
+        frame = frame.resize(self._veil.size, Image.BILINEAR)
+        frame.paste(self._veil, (0, 0), self._veil)
+        return frame
 
     def _rule(self, x0: int, x1: int, y: int) -> int:
         self.stage.create_line(x0, y, x1, y, fill=self.stage.theme.line)
@@ -428,7 +487,7 @@ class NaviPane:
         for text, role in bar_segments(value, 10):
             stage.write(x, y, text, fill=colours[role], tags="navi-disk")
             x += stage.fonts["body"].measure(text)
-        stage.tag_raise("overlay")
+        stage.sink("navi-disk")
 
     def _draw_corners(self, x0: int, y0: int, x1: int, y1: int) -> None:
         self.stage.create_rectangle(x0, y0, x1, y1, outline="#1f7f86")
@@ -436,21 +495,33 @@ class NaviPane:
                              (x1, y1, -14, -14)):
             self.stage.create_line(x + dx, y, x, y, x, y + dy, fill="#8ff6ff", width=2)
 
-    def step(self, elapsed: float) -> None:
-        self._clock += elapsed
-        index = (int(self._clock / self.FRAME_TIME) % self.FRAMES if self.stage.animated
-                 else self.CLEAR_FRAME)
-        if index != self._index:
-            self._index = index
-            self.stage.itemconfigure(self._portrait, image=self._photos[index])
-        self._refresh -= elapsed
-        if self._refresh <= 0:
-            self._refresh = 0.5
-            for key, value in self.info().items():
-                if self._shown.get(key) != value:
-                    self._shown[key] = value
-                    if key == "disco":
-                        self._draw_disk(value)
-                    else:
-                        self.stage.itemconfigure(
-                            self._values[key], text=self.stage.fit(value, "body", self._width))
+    def moves(self, awake: bool) -> bool:
+        return awake
+
+    def step(self, now: float) -> None:
+        if self.stage.animated:
+            number = int(now / self.FRAME_TIME) % len(self._film)
+            self._picture.load(self._seen(self._film.frame(number)))
+        self._steps += 1
+        if self._steps % 4 == 0:
+            self.refresh()
+            self.stage.update_idletasks()
+
+    def refresh(self) -> None:
+        """Show the data that changed; while the characters rest, once a minute."""
+        if self._timer:
+            self.stage.after_cancel(self._timer)
+        self._timer = self.stage.after(self.MINUTE, self._on_minute)
+        for key, value in self.info().items():
+            if self._shown.get(key) != value:
+                self._shown[key] = value
+                if key == "disco":
+                    self._draw_disk(value)
+                else:
+                    self.stage.itemconfigure(
+                        self._values[key], text=self.stage.fit(value, "body", self._width))
+
+    def _on_minute(self) -> None:
+        self._timer = None
+        if self.stage.theme.console:
+            self.refresh()

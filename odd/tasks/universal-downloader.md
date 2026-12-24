@@ -31,7 +31,11 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 | `engine/media.py` | Pure domain: `MediaItem`, `DownloadChoice`, `MediaAnalysis`, option building, merge rules |
 | `engine/sources.py` | Adapters: `yt-dlp` probe, `gallery-dl` probe, OpenGraph probe, HTTP download, ffmpeg conversion |
 | `engine/universal.py` | Use cases: `analyze_url`, `download_choice` (staging folder, unique final names) |
+| `engine/options.py` | What can be asked for; light, so a program can prepare a request without the extractors |
 | `desktop/cli.py`, `desktop/gui.py` | Entry points |
+| `desktop/service.py` | Engine in a process of its own for the window, alive only while it is useful |
+| `desktop/screen.py` | Pictures that paint themselves: the artwork and everything that moves |
+| `desktop/build.spec` | One folder with the window, the terminal tool and their shared libraries |
 
 ## Tasks
 
@@ -40,6 +44,7 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 - [x] T3 GUI: analyze and choose from the options list (delegated)
 - [x] T4 Dependencies, build script, README (delegated)
 - [x] T5 Real-link verification by the parent (inline)
+- [x] T6 Performance of the desktop program (user request, 2026-12-24): opening time, processor at rest, memory and disk, with the same look and functions (inline)
 
 ## Acceptance criteria
 
@@ -67,6 +72,29 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 - GUI driven with real links: 3 of 3 downloads, no Tk errors, no overwrites.
 - Login-protected links (Instagram photo, Reddit) show a clear explanation.
 
+## Performance of the desktop program (T6, 2026-12-24)
+
+Measured from outside with the built programs, i5-12450H, range of the six editions:
+
+| | Before | Now |
+|---|---|---|
+| Until the window is drawn | 4.2 s (Rias) | 0.40 to 0.68 s |
+| Processor used to open | 3.6 s | 0.36 to 0.45 s |
+| Written to disk at each opening | 57 MB | 0 |
+| Processor at rest, window in sight | 3.3 to 5.4 % of a core | 0.00 % |
+| Processor with the characters moving | 4.2 to 7.0 % | 1.1 to 1.8 % |
+| Private memory | 68 to 88 MB | 24 to 27 MB |
+| Processes | 2 | 1 |
+| Size of both programs | 65 MB | 51 MB |
+| Start of `ytdl.exe` | 3.5 s | 0.4 s |
+
+- While there is work the engine adds a process of about 60 MB, which ends 60 s after the last job. The most seen for everything together (window, engine and conversions) was 130 MB.
+- The characters rest 11 s after the last touch and move again with the pointer or the keyboard. With the pointer still over the window Tk looks at it four times a second (about 0.07 %).
+- The look was compared in 30 pictures (five states of each edition): differences of 1 to 5 levels of 255, and 16 at most in the glow of the circle of Rias.
+- The built program was used from start to end with local links (video, picture, page, two links, cancelling an analysis and a download, console commands, closing during a download) and with one public YouTube video: no errors, other windows, processes or temporary files left behind.
+- `tools/mobile_assets.py` was adapted to `lain-glitch.mjpeg`; the exported art was compared, not replaced.
+- Not run: the unit tests (not asked for). The Android app uses the same `engine/` and was not rebuilt.
+
 ## Not verified
 
 - Cookies (file or Firefox): the user's session was not used.
@@ -79,4 +107,4 @@ Out of scope: DRM content, bypassing logins, whole-profile mirroring.
 
 ## Next step
 
-- Merged into `main` on the user's request. No pending tasks.
+- T1 to T5 are merged into `main`. T6 is finished and not committed.

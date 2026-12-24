@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -33,9 +33,9 @@ from engine.media import (
     has_still_media,
     merge_probes,
 )
-from engine.sources import CookieSource, DownloadFailed
+from engine.options import DEFAULT_TEMPLATE, CookieSource, UniversalOptions
+from engine.sources import DownloadFailed
 
-DEFAULT_TEMPLATE = "%(title)s.%(ext)s"
 PLAYLIST_TEMPLATE = "%(playlist_index)03d - %(title).120B.%(ext)s"
 MAX_NAME_LENGTH = 120
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {
@@ -46,19 +46,6 @@ _INTERMEDIATE = re.compile(
     r"(\.part(-Frag\d+)?|\.ytdl|\.temp\.\w+|\.f(\d+|hls|dash|http)[\w=-]*\.\w+)$", re.IGNORECASE
 )
 _SUBTITLES = {".vtt", ".srt", ".ass"}
-
-
-@dataclass
-class UniversalOptions:
-    video_format: str = "mp4"
-    audio_quality: str = "0"
-    embed_metadata: bool = False
-    embed_thumbnail: bool = False
-    download_subtitles: bool = False
-    subtitle_langs: str = "es,en"
-    filename_template: str = DEFAULT_TEMPLATE
-    cookies: CookieSource = CookieSource()
-    format_sort: tuple[str, ...] = ()  # preference between formats of the same choice
 
 
 def normalize_url(url: str) -> str:

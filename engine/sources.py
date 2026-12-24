@@ -13,7 +13,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -45,6 +44,7 @@ from engine.media import (
     clean_message,
     is_bot_check,
 )
+from engine.options import CookieSource
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -62,19 +62,6 @@ _gallery_lock = threading.Lock()
 
 class DownloadFailed(Exception):
     """A direct download or conversion that could not produce a valid file."""
-
-
-@dataclass(frozen=True)
-class CookieSource:
-    """Where session cookies come from. Nothing is read unless the user selects it."""
-
-    kind: str = "none"  # "none" | "file" | "firefox"
-    path: str | None = None
-
-    def read_text(self) -> str | None:
-        if self.kind != "file" or not self.path:
-            return None
-        return Path(self.path).expanduser().read_text(encoding="utf-8", errors="replace")
 
 
 def url_extension(url: str) -> str:

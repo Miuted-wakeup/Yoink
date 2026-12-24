@@ -11,15 +11,21 @@ from PIL import Image, ImageTk
 
 from desktop import art
 from desktop import theme as look
-from desktop.console import ConsoleScene, scanlines
-
-Box = tuple[int, int, int, int]
+from desktop.console import TITLE_BAR, ConsoleScene, scanlines
+from desktop.screen import Picture, Surface
+from desktop.theme import Box
 
 
 class Stage(tk.Canvas):
-    """Window-sized canvas: background, particles and controls."""
+    """Window-sized canvas with the background and the controls; what moves is in its `pictures`.
 
-    FRAME_MS = 66
+    It also has the only clock of the interface. Each mover (anything with `PACE`, `moves` and
+    `step`) says whether it has something to move; without any, the clock stops and the program
+    uses no processor until there is input or work.
+    """
+
+    FRAME = 0.07  # seconds of a frame; the pace of the movers is in frames
+    REST = 11.0  # seconds without input after which the characters stay still
 
     def __init__(self, parent: tk.Misc, draw: Callable[[int, int], None]) -> None:
         super().__init__(parent, highlightthickness=0, bd=0, bg="#111111", takefocus=True)
@@ -27,7 +33,9 @@ class Stage(tk.Canvas):
         self.theme = look.THEMES[look.DEFAULT_THEME]
         self.scene: look.Scene | None = None
         self.animated = look.animations_enabled()
-        self.steppers: list[Any] = []
+        self.movers: list[Any] = []
+        self.pictures: list[Picture] = []
+        self.artwork = look.Artwork(self)
         self.parts: list[Any] = []  # everything with a box, placed or not
         self.controls: list[Control] = []
         self._embedded: list[tuple[tk.Widget, Box, int]] = []
@@ -42,61 +50,98 @@ class Stage(tk.Canvas):
             "mono": tkfont.Font(self, family="Consolas", size=10),
             "log": tkfont.Font(self, family="Consolas", size=9),
         }
-        terminal = "MesloLGL Nerd Font"
-        if terminal not in tkfont.families(self):
-            terminal = "Consolas"
-        self._console_fonts = {
-            name: tkfont.Font(self, family=terminal, size=size, weight=weight)
-            for name, size, weight in (
-                ("body", 10, "normal"), ("strong", 10, "bold"), ("small", 9, "normal"))
-        }
+        self._console_fonts: dict[str, tkfont.Font] = {}
         self._images: list[ImageTk.PhotoImage] = []
         self._size = (0, 0)
         self._pending: str | None = None
         self._focus = -1
-        self._last = time.monotonic()
+        self._timer: str | None = None
+        self._beat, self._due, self._touched = 0, 0.0, 0.0
         self.bind("<Configure>", self._on_resize)
+        self.bind("<Map>", lambda _event: self.wake())
         self.bind("<Tab>", lambda _event: self._move_focus(1))
         self.bind("<Shift-Tab>", lambda _event: self._move_focus(-1))
         self.bind("<Return>", self._activate_focus)
         self.bind("<space>", self._activate_focus)
         self.bind("<FocusOut>", lambda _event: self.delete("focus"))
-        self._timer = self.after(self.FRAME_MS, self._tick)
+        # Tcl takes note of the input by itself; Python is only called to end a rest.
+        self.tk.eval("set stage_touched 0; set stage_resting 1")
+        note = "+set stage_touched 1; if {$stage_resting} " + self.register(self.wake)
+        for event in ("<Motion>", "<KeyRelease>", "<Button>", "<MouseWheel>"):
+            self.tk.call("bind", self.winfo_toplevel(), event, note)
 
     @property
     def fonts(self) -> dict[str, tkfont.Font]:
-        return self._console_fonts if self.theme.console else self._sheet_fonts
+        if not self.theme.console:
+            return self._sheet_fonts
+        if not self._console_fonts:
+            family = "MesloLGL Nerd Font"
+            if family not in tkfont.families(self):
+                family = "Consolas"
+            self._console_fonts = {
+                name: tkfont.Font(self, family=family, size=size, weight=weight)
+                for name, size, weight in (
+                    ("body", 10, "normal"), ("strong", 10, "bold"), ("small", 9, "normal"))
+            }
+        return self._console_fonts
 
     # --- Rendering ---
+
+    def open(self, width: int, height: int) -> None:
+        """Draw before the window is shown, which then appears finished."""
+        self._size = (width, height)
+        self.redraw()
 
     def redraw(self) -> None:
         self._pending = None
         if min(self._size) > 200:
             self._draw(*self._size)
+            self.wake()
 
     def begin(self, theme: look.Theme) -> look.Scene:
-        self.delete("all")
+        # The slow part comes first: the previous drawing stays on the screen meanwhile.
+        scene = (ConsoleScene if theme.console else look.Scene)(theme, *self._size)
+        self.delete("!picture")
         self._images.clear()
-        self.steppers = []
+        self.movers = []
         self._focus = -1
         for part in self.parts:  # an edition may leave controls out
-            part.box = (0, 0, 0, 0)
-        self.theme = theme
-        self.scene = (ConsoleScene if theme.console else look.Scene)(theme, *self._size)
-        return self.scene
+            part.release()
+        for picture in self.pictures:
+            picture.used = False
+        self.theme, self.scene = theme, scene
+        return scene
 
     def show_scene(self) -> None:
         """Paint the finished background; everything created later goes on top."""
-        assert self.scene is not None
-        self.create_image(0, 0, image=self.photo(self.scene.image), anchor="nw")
-        if self.animated and self.theme.motion:
-            self.steppers.append(look.Particles(self, self.scene))
+        scene = self.scene
+        assert scene is not None
+        self.configure(bg=self.theme.sheet)
+        for (x0, y0, x1, y1), colour in scene.bands:
+            self.create_rectangle(x0, y0, x1, y1, fill=colour, outline="")
+        for box in scene.patches():
+            self.create_image(*box[:2], image=self.photo(scene.image.crop(box)), anchor="nw")
+        if self.theme.motion:
+            self.artwork.show_scene(scene, self.animated)
+            self.movers.append(self.artwork)
 
     def finish(self) -> None:
-        """Last layer: the scanlines of the console."""
+        """Last layer: the scanlines of the console, a picture repeated down the window."""
         if self.theme.console:
-            self.create_image(0, 0, image=self.photo(scanlines(*self._size)), anchor="nw",
-                              state="disabled", tags="overlay")
+            lines = scanlines(self._size[0], 60)
+            photo = self.photo(lines)
+            for y in range(0, self._size[1], lines.height):
+                self.create_image(0, y, image=photo, anchor="nw", state="disabled",
+                                  tags="overlay")
+        for picture in self.pictures:
+            if not picture.used:
+                picture.hide()
+        self.scene = None  # everything is already on the canvas
+
+    def sink(self, tag: str) -> None:
+        """Put new items below the scanlines; raising these would repaint the whole window."""
+        if self.find_withtag("overlay"):
+            self.tag_lower(tag, "overlay")
 
     def photo(self, image: Image.Image) -> ImageTk.PhotoImage:
         photo = ImageTk.PhotoImage(image)
@@ -175,17 +220,37 @@ class Stage(tk.Canvas):
                 control.activate()
         return "break"
 
+    def wake(self) -> None:
+        """There was input: everything moves for a while."""
+        self._touched = time.perf_counter()
+        self.move()
+
+    def move(self) -> None:
+        """Start the clock, or bring it forward if it was going slower."""
+        if self._timer:
+            self.after_cancel(self._timer)
+        self._due = time.perf_counter()
+        self._tick()
+
     def _tick(self) -> None:
-        now = time.monotonic()
-        elapsed = min(now - self._last, 0.15)
-        self._last = now
-        visible = bool(self.winfo_viewable())  # false while the window is minimized
-        if visible:
-            for stepper in list(self.steppers):
-                stepper.step(elapsed)
-                # Repaint each area on its own; otherwise Tk redraws the box that holds them all.
-                self.update_idletasks()
-        self._timer = self.after(self.FRAME_MS if visible else 500, self._tick)
+        self._timer = None
+        now = time.perf_counter()
+        if self.tk.getboolean(self.tk.globalgetvar("stage_touched")):
+            self._touched = now
+        awake = now - self._touched < self.REST
+        self.tk.eval(f"set stage_touched 0; set stage_resting {int(not awake)}")
+        # Nothing is visible while the window is minimized.
+        moving = [one for one in self.movers if one.moves(awake)] if self.winfo_viewable() else []
+        for one in moving:
+            if self._beat % one.PACE == 0:
+                one.step(now)
+        if moving:
+            pace = min(one.PACE for one in moving)
+            frames = pace - self._beat % pace
+            self._beat += frames
+            self._due = max(self._due + frames * self.FRAME, now)
+            wait = self._due - time.perf_counter()
+            self._timer = self.after(max(1, round(wait * 1000)), self._tick)
 
     def destroy(self) -> None:
         for timer in (self._timer, self._pending):
@@ -203,11 +268,17 @@ class Control:
         self.hovered = False
         self.box: Box = (0, 0, 0, 0)
         self.tag = f"control{id(self)}"
+        self._photos: dict[Any, ImageTk.PhotoImage] = {}
         stage.controls.append(self)
         stage.parts.append(self)
         stage.tag_bind(self.tag, "<Button-1>", self._on_click)
         stage.tag_bind(self.tag, "<Enter>", lambda _event: self._hover(True))
         stage.tag_bind(self.tag, "<Leave>", lambda _event: self._hover(False))
+
+    def release(self) -> None:
+        """Forget the place and the pictures."""
+        self.box = (0, 0, 0, 0)
+        self._photos = {}
 
     def place(self, box: Box) -> None:
         self.box = box
@@ -251,8 +322,7 @@ class Button(Control):
                  kind: str = "plain", font: str = "body") -> None:
         super().__init__(stage)
         self.text, self.command, self.kind, self.font = text, command, kind, font
-        self._photos: list[ImageTk.PhotoImage] = []
-        self._item = self._label = 0
+        self._item = 0
 
     def colours(self, hovered: bool) -> tuple[str, str, str]:
         """Fill, border and text."""
@@ -272,16 +342,20 @@ class Button(Control):
         return theme.button, theme.line, ink
 
     def paint(self) -> None:
-        x0, y0, x1, y1 = self.box
-        self._photos = []
-        for hovered in (False, True):
-            fill, border, _ink = self.colours(hovered)
-            self._photos.append(ImageTk.PhotoImage(
-                art.plate(self.stage.theme.key, x1 - x0, y1 - y0, fill, border,
-                          shaded=self.kind == "accent" and self.enabled)))
-        self._item = self.stage.create_image(x0, y0, anchor="nw", tags=self.tag,
-                                             image=self._photos[self.hovered and self.enabled])
+        self._photos = {}
+        self._item = self.stage.create_image(*self.box[:2], anchor="nw", tags=self.tag,
+                                             image=self._surface(self.hovered and self.enabled))
         self.paint_text(self.colours(False)[2])
+
+    def _surface(self, hovered: bool) -> ImageTk.PhotoImage:
+        """Plate of the button; the one under the pointer is only drawn when it is needed."""
+        if hovered not in self._photos:
+            x0, y0, x1, y1 = self.box
+            fill, border, _ink = self.colours(hovered)
+            self._photos[hovered] = ImageTk.PhotoImage(
+                art.plate(self.stage.theme.key, x1 - x0, y1 - y0, fill, border,
+                          shaded=self.kind == "accent" and self.enabled))
+        return self._photos[hovered]
 
     def paint_text(self, ink: str) -> None:
         x0, y0, x1, y1 = self.box
@@ -289,7 +363,7 @@ class Button(Control):
                          "center", self.tag)
 
     def refresh(self) -> None:
-        self.stage.itemconfigure(self._item, image=self._photos[self.hovered and self.enabled])
+        self.stage.itemconfigure(self._item, image=self._surface(self.hovered and self.enabled))
 
     def activate(self) -> None:
         self.command()
@@ -302,6 +376,7 @@ class Choice(Button):
                  command: Callable[[], None]) -> None:
         super().__init__(stage, "", command)
         self.variable, self.values = variable, list(values)
+        self._menu: tk.Menu | None = None
         variable.trace_add("write", lambda *_args: self.draw())
 
     def paint_text(self, ink: str) -> None:
@@ -314,9 +389,12 @@ class Choice(Button):
 
     def activate(self) -> None:
         theme = self.stage.theme
-        menu = tk.Menu(self.stage, tearoff=0, bg=theme.sheet, fg=theme.text, bd=0,
-                       activebackground=theme.accent, activeforeground=theme.on_accent,
-                       selectcolor=theme.accent, font=self.stage.fonts["body"])
+        if self._menu:
+            self._menu.destroy()
+        self._menu = menu = tk.Menu(
+            self.stage, tearoff=0, bg=theme.sheet, fg=theme.text, bd=0,
+            activebackground=theme.accent, activeforeground=theme.on_accent,
+            selectcolor=theme.accent, font=self.stage.fonts["body"])
         for value in self.values:
             menu.add_radiobutton(label=value, value=value, variable=self.variable,
                                  command=self.command)
@@ -346,9 +424,9 @@ class Toggle(Control):
     def paint(self) -> None:
         x0, y0, _x1, y1 = self.box
         theme, middle = self.stage.theme, (y0 + y1) // 2
-        self._photo = ImageTk.PhotoImage(mark(theme, self.MARK, self.variable.get()))
-        self.stage.create_image(x0, middle - self.MARK // 2 - 1, image=self._photo, anchor="nw",
-                                tags=self.tag)
+        self._photos[0] = ImageTk.PhotoImage(mark(theme, self.MARK, self.variable.get()))
+        self.stage.create_image(x0, middle - self.MARK // 2 - 1, image=self._photos[0],
+                                anchor="nw", tags=self.tag)
         self.stage.write(x0 + self.MARK + 7, middle - 1, self.text, "body",
                          theme.text if self.enabled else theme.muted, tags=self.tag)
 
@@ -370,52 +448,68 @@ class EditionTab(Control):
     """Edition selector: animated pixel art portrait of the character."""
 
     SIZE = 52
-    FRAME_TIME = 0.14
+    MARGIN = 2  # border of the plate around the portrait
+    PACE = 2
 
     def __init__(self, stage: Stage, theme: look.Theme, command: Callable[[str], None],
                  announce: Callable[[look.Theme | None], None]) -> None:
         super().__init__(stage)
         self.edition, self.command, self.announce = theme, command, announce
-        self._clock = theme.focus_x * 3  # so they do not move in step
-        self._frames: list[ImageTk.PhotoImage] = []
-        self._item = self._shown = 0
+        self._frame = round(theme.focus_x * 21)  # so they do not move in step
+        self._order: list[int] = []
+        self._picture = Picture(stage, cursor="hand2")
+        self._picture.bind("<Button-1>", self._on_click)
+        self._picture.bind("<Enter>", lambda _event: self._hover(True))
+        self._picture.bind("<Leave>", lambda _event: self._hover(False))
 
     @property
     def active(self) -> bool:
         return self.edition.key == self.stage.theme.key
 
+    def frame(self, box: Box) -> None:
+        """Paint the plate on the scene, before the scene goes to the canvas."""
+        assert self.stage.scene is not None
+        theme, scene, side = self.stage.theme, self.stage.scene, box[2] - box[0] + self.MARGIN * 2
+        fill = look.mix(theme.sheet, self.edition.accent, 0.42 if self.active else 0.12)
+        border = theme.accent if self.active else theme.line
+        if theme.light and self.active:
+            border = art.INK
+        scene.paste(art.plate(theme.key, side, side, fill, border, 2.4 if self.active else 1.2),
+                    box[0] - self.MARGIN, box[1] - self.MARGIN)
+
     def place(self, box: Box) -> None:
         super().place(box)
-        self.stage.steppers.append(self)
+        self.stage.movers.append(self)
 
     def paint(self) -> None:
-        x0, y0, x1, y1 = self.box
-        theme, size = self.stage.theme, x1 - x0
-        self._frames = []
-        for frame in look.portrait(self.edition.key):
-            if size != self.SIZE:
-                frame = frame.resize((size, size), Image.NEAREST)
-            self._frames.append(ImageTk.PhotoImage(frame))
-        if not theme.console:
-            fill = look.mix(theme.sheet, self.edition.accent, 0.42 if self.active else 0.12)
-            border = theme.accent if self.active else theme.line
-            if theme.light and self.active:
-                border = art.INK
-            self._plate = ImageTk.PhotoImage(art.plate(
-                theme.key, size + 4, size + 4, fill, border, 2.4 if self.active else 1.2))
-            self.stage.create_image(x0 - 2, y0 - 2, image=self._plate, anchor="nw", tags=self.tag)
-        self._shown = 0
-        self._item = self.stage.create_image(x0, y0, image=self._frames[0], anchor="nw",
-                                             tags=self.tag)
+        """Prepare its frames in a row, already over what is behind them."""
+        theme, (x0, y0, x1, y1) = self.stage.theme, self.box
+        size, veil = x1 - x0, None
+        if theme.console:
+            behind = Image.new("RGB", (size, size), theme.sheet if self.active else TITLE_BAR)
+            veil = scanlines(size, size, y0)
+        else:
+            behind = self.stage.scene.image.crop(self.box)
+        sprite = look.Sprite(self.edition.key, look.SPRITES[self.edition.key], size / self.SIZE)
+        self._order = sprite.order
+        frames = Surface(size * len(sprite.frames), size)
+        for number in range(len(sprite.frames)):
+            picture = behind.copy()
+            sprite.draw(picture, number)
+            if veil:
+                picture.paste(veil, (0, 0), veil)
+            frames.load(picture, number * size)
+        self._picture.show(frames, x0, y0, size)
 
-    def step(self, elapsed: float) -> None:
-        if not self.stage.animated or not self._item:
-            return
-        self._clock += elapsed
-        index = int(self._clock / self.FRAME_TIME) % len(self._frames)
-        if index != self._shown:
-            self._shown = index
-            self.stage.itemconfigure(self._item, image=self._frames[index])
+    def moves(self, awake: bool) -> bool:
+        return awake and self.stage.animated
+
+    def step(self, _now: float) -> None:
+        self._frame += 1
+        left = self._order[self._frame % len(self._order)] * (self.box[2] - self.box[0])
+        if left != self._picture.left:
+            self._picture.left = left
+            self._picture.paint()
 
     def refresh(self) -> None:
         self.announce(self.edition if self.hovered else None)
@@ -424,11 +518,86 @@ class EditionTab(Control):
         self.command(self.edition.key)
 
 
+class Waiting:
+    """Shown while the list is empty: the character in front of the emblem of the series."""
+
+    PACE = 2
+
+    def __init__(self, stage: Stage) -> None:
+        self.stage = stage
+        self._picture = Picture(stage)
+        self._frame = 0
+        self.release()
+
+    def release(self) -> None:
+        self._surface: Surface | None = None
+        self._behind: Image.Image | None = None
+        self._circle: art.MagicCircle | None = None
+        self._sprite: look.Sprite | None = None
+
+    def place(self, middle: int, floor: int, size: int) -> None:
+        """Prepare it while the background is available; `floor` is where the character stands."""
+        theme = self.stage.theme
+        name, count, zoom = look.FIGURES[theme.key]
+        self._sprite = look.Sprite(name, count, zoom)
+        width, height = self._sprite.size
+        # The face of the moon stays in sight beside Maka.
+        apart = 58 if theme.key == "maka" else 0
+        figure = (middle + apart - width // 2, floor - height, middle + apart - width // 2 + width,
+                  floor)
+        emblem = None if theme.key == "rias" else art.backdrop(theme, size)
+        wide, tall = emblem.size if emblem else (size, size)
+        x = middle - apart - wide // 2
+        y = floor + 8 - tall if theme.key == "rebecca" else floor - size // 2 + 10 - tall // 2
+        self._at = left, top = min(x, figure[0]), min(y, figure[1])
+        whole = self.stage.scene.image.crop(
+            (left, top, max(x + wide, figure[2]), max(y + tall, figure[3])))
+        if emblem:
+            whole.paste(emblem, (x - left, y - top), emblem)
+            self._part = (figure[0] - left, figure[1] - top)  # what changes
+            self._behind = whole.crop((*self._part, figure[2] - left, figure[3] - top))
+            self._feet = (0, 0)
+        else:
+            self._circle, self._part, self._behind = art.MagicCircle(theme, size), (0, 0), whole
+            self._centre = (x - left, y - top)
+            self._feet = (figure[0] - left, figure[1] - top)
+        self._surface = Surface(*whole.size)
+        self._surface.load(whole)
+
+    def show(self) -> None:
+        if self._surface:
+            if self._sprite is None:
+                self._sprite = look.Sprite(*look.FIGURES[self.stage.theme.key])
+            self._surface.load(self._compose(), *self._part)
+            self._picture.show(self._surface, *self._at)
+
+    def hide(self) -> None:
+        self._picture.hide()
+        self._sprite = None
+
+    def _compose(self) -> Image.Image:
+        assert self._behind is not None and self._sprite is not None
+        picture = self._behind.copy()
+        if self._circle:  # it turns slowly
+            self._circle.draw(picture, *self._centre, -self._frame * 1.5 % 360)
+        order = self._sprite.order
+        self._sprite.draw(picture, order[self._frame % len(order)], *self._feet)
+        return picture
+
+    def moves(self, awake: bool) -> bool:
+        return awake and self.stage.animated and self._picture.used
+
+    def step(self, _now: float) -> None:
+        self._frame += 1
+        order = self._sprite.order
+        if self._circle or order[self._frame % len(order)] != order[(self._frame - 1) % len(order)]:
+            self._picture.load(self._compose(), *self._part)
+
+
 class OptionList:
     """Download options grouped by link; a filled mark means it will be downloaded."""
 
     ROW = 26
-    FRAME_TIME = 0.14
 
     def __init__(self, stage: Stage, on_select: Callable[[], None]) -> None:
         self.stage, self.on_select = stage, on_select
@@ -438,16 +607,20 @@ class OptionList:
         self._serial = 0
         self._offset = 0
         self._current: str | None = None
-        self._photos: list[ImageTk.PhotoImage] = []
         stage.bind("<Button-1>", self._on_click, add="+")
         stage.bind("<B1-Motion>", self._on_drag, add="+")
         stage.bind("<MouseWheel>", self._on_wheel, add="+")
         stage.bind("<Up>", lambda _event: self._step(-1), add="+")
         stage.bind("<Down>", lambda _event: self._step(1), add="+")
         self._dragging = False
-        self._figure = self._shown = 0
-        self._clock = 0.0
+        self._pending = False
+        self._photos: list[ImageTk.PhotoImage] = []
+        self._waiting = Waiting(stage)
         stage.parts.append(self)
+
+    def release(self) -> None:
+        self.box, self._photos = (0, 0, 0, 0), []
+        self._waiting.release()
 
     # --- Content ---
 
@@ -457,18 +630,18 @@ class OptionList:
         iid = f"row{self._serial}"
         self._rows[iid] = {"parent": parent, "text": text, "detail": detail, "kind": kind,
                            "recommended": recommended}
-        self.draw()
+        self.refresh()
         return iid
 
     def clear(self) -> None:
         self._rows.clear()
         self._chosen.clear()
         self._offset, self._current = 0, None
-        self.draw()
+        self.refresh()
 
     def set_text(self, iid: str, text: str) -> None:
         self._rows[iid]["text"] = text
-        self.draw()
+        self.refresh()
 
     def selection(self) -> set[str]:
         return set(self._chosen)
@@ -483,13 +656,13 @@ class OptionList:
         else:
             self._chosen.add(iid)
         self._current = iid
-        self.draw()
+        self.refresh()
         self.on_select()
 
     def choose(self, rows: Iterable[str]) -> None:
         """Replace the whole selection."""
         self._chosen = set(rows)
-        self.draw()
+        self.refresh()
         self.on_select()
 
     # --- Drawing ---
@@ -500,20 +673,35 @@ class OptionList:
 
     def place(self, box: Box) -> None:
         self.box = box
+        x0, y0, x1, y1 = box
+        size = max(110, min(176, y1 - y0 - 54))
+        self._floor = (y0 + y1) // 2 + size // 2 - 20
+        self._waiting.place((x0 + x1) // 2, self._floor, size)
+        self.stage.movers.append(self._waiting)
         self.draw()
-        self.stage.steppers.append(self)
+
+    def refresh(self) -> None:
+        """Draw soon; several changes in a row are drawn once."""
+        if not self._pending:
+            self._pending = True
+            self.stage.after_idle(self.draw)
 
     def draw(self) -> None:
+        self._pending = False
         stage, theme = self.stage, self.stage.theme
         stage.delete("list")
         x0, y0, x1, y1 = self.box
         if x1 <= x0:
             return
-        self._photos, self._figure = [], 0
+        self._photos = []
         self._offset = max(0, min(self._offset, len(self._rows) - self._capacity))
         if not self._rows:
-            self._draw_empty()
+            self._waiting.show()
+            stage.write((x0 + x1) // 2, self._floor + 24,
+                        "Pega un link: aquí salen sus opciones de descarga", "body", theme.muted,
+                        "center", "list")
             return
+        self._waiting.hide()
 
         marks = {name: self._keep(mark(theme, 16, name != "off", theme.error
                                        if name == "failed" else None))
@@ -554,39 +742,6 @@ class OptionList:
             stage.create_line(x1 - 5, start, x1 - 5, start + length, fill=theme.accent, width=6,
                               tags="list")
 
-    def _draw_empty(self) -> None:
-        """The character waits in front of the emblem of the series."""
-        stage, theme = self.stage, self.stage.theme
-        x0, y0, x1, y1 = self.box
-        size = max(110, min(176, y1 - y0 - 54))
-        middle, floor = (x0 + x1) // 2, (y0 + y1) // 2 + size // 2 - 20
-        self._emblem_size = size
-        emblem = self._keep(art.backdrop(theme, size))
-        # The face of the moon stays in sight beside Maka.
-        apart = 58 if theme.key == "maka" else 0
-        ground = theme.key == "rebecca"
-        self._emblem = stage.create_image(
-            middle - apart, floor + 8 if ground else floor - size // 2 + 10, image=emblem,
-            anchor="s" if ground else "center", tags="list")
-        self._frames = [self._keep(frame) for frame in look.figure(theme.key)]
-        self._figure = stage.create_image(middle + apart, floor, image=self._frames[0], anchor="s",
-                                          tags="list")
-        stage.write(middle, floor + 24, "Pega un link: aquí salen sus opciones de descarga",
-                    "body", theme.muted, "center", "list")
-
-    def step(self, elapsed: float) -> None:
-        if not self._figure or not self.stage.animated:
-            return
-        self._clock += elapsed
-        index = int(self._clock / self.FRAME_TIME)
-        if index != self._shown:
-            self._shown = index
-            self.stage.itemconfigure(self._figure, image=self._frames[index % len(self._frames)])
-            if self.stage.theme.key == "rias":  # the magic circle turns slowly
-                self._turned = ImageTk.PhotoImage(art.magic_circle(
-                    self.stage.theme, self._emblem_size, -index * 1.5 % 360))
-                self.stage.itemconfigure(self._emblem, image=self._turned)
-
     def _keep(self, image: Image.Image) -> ImageTk.PhotoImage:
         self._photos.append(ImageTk.PhotoImage(image))
         return self._photos[-1]
@@ -618,12 +773,12 @@ class OptionList:
             top = self.box[1]
             position = (event.y - top) / max(1, self.box[3] - top)
             self._offset = round(position * len(self._rows) - self._capacity / 2)
-            self.draw()
+            self.refresh()
 
     def _on_wheel(self, event: Any) -> None:
         if self._inside(event):
             self._offset += -3 if event.delta > 0 else 3
-            self.draw()
+            self.refresh()
 
     def _step(self, step: int) -> None:
         choices = [iid for iid, row in self._rows.items() if row["kind"] == "choice"]
@@ -644,30 +799,31 @@ class ProgressTrack:
     HEIGHT = 13
     PERCENT = 66
     BLOCK = 0.24  # part of the bar taken by the moving block
+    PACE = 1
 
     def __init__(self, stage: Stage) -> None:
         self.stage = stage
         self.box: Box = (0, 0, 0, 0)
         self.value = 0.0
-        self.busy = False
         self.indeterminate = False
-        self._clock = 0.0
+        self._start = 0.0
         self._shown: tuple[int, int] | None = None
         stage.parts.append(self)
+
+    def release(self) -> None:
+        self.box = (0, 0, 0, 0)
 
     def set(self, value: float) -> None:
         self.value = max(0.0, min(100.0, value))
         self._update()
 
-    def set_busy(self, busy: bool) -> None:
-        self.busy = busy
-
     def set_indeterminate(self, active: bool) -> None:
         self.indeterminate = active
-        self._clock = 0.0
+        self._start = time.perf_counter()
         if not active:
             self.value = 0.0
         self._update()
+        self.stage.move()
 
     def place(self, box: Box) -> None:
         self.box = box
@@ -675,14 +831,16 @@ class ProgressTrack:
         theme = self.stage.theme
         self._length = x1 - x0 - self.PERCENT
         track = art.plate(theme.key, self._length, self.HEIGHT, theme.field, theme.line)
-        self._full = art.plate(theme.key, self._length, self.HEIGHT, theme.accent,
-                               art.INK if theme.key in ("rebecca", "maka") else None)
+        self._full = self.stage.photo(
+            art.plate(theme.key, self._length, self.HEIGHT, theme.accent,
+                      art.INK if theme.key in ("rebecca", "maka") else None))
         self.stage.create_image(x0, y1 - self.HEIGHT, image=self.stage.photo(track), anchor="nw")
-        self._fill = self.stage.create_image(x0, y1 - self.HEIGHT, anchor="nw")
+        self._part = tk.PhotoImage(master=self.stage)  # the filled part
+        self._fill = self.stage.create_image(x0, y1 - self.HEIGHT, anchor="nw", image=self._part)
         self._percent = self.stage.write(x1, y1 - self.HEIGHT // 2 - 2, "", "action",
                                          theme.link, "e")
         self._shown = None
-        self.stage.steppers.append(self)
+        self.stage.movers.append(self)
         self._update()
 
     def _update(self) -> None:
@@ -693,7 +851,7 @@ class ProgressTrack:
         if self.indeterminate:
             block = round(self._length * self.BLOCK)
             reach = self._length - block
-            lap = (self._clock * 190) % (reach * 2)
+            lap = (time.perf_counter() - self._start) * 190 % (reach * 2)
             start = round(lap if lap <= reach else reach * 2 - lap)
             self._fill_between(start, start + block)
         else:
@@ -706,31 +864,41 @@ class ProgressTrack:
         if end - start < 4:
             self.stage.itemconfigure(self._fill, state="hidden")
             return
-        self._fill_photo = ImageTk.PhotoImage(self._full.crop((start, 0, end, self.HEIGHT)))
-        self.stage.itemconfigure(self._fill, image=self._fill_photo, state="normal")
+        self.stage.tk.call(self._part, "copy", self._full, "-from", start, 0, end, self.HEIGHT,
+                           "-to", 0, 0, "-shrink", "-compositingrule", "set")
+        self.stage.itemconfigure(self._fill, state="normal")
         self.stage.coords(self._fill, self.box[0] + start, self.box[3] - self.HEIGHT)
 
-    def step(self, elapsed: float) -> None:
-        if self.indeterminate and self.stage.animated:
-            self._clock += elapsed
-            self._update()
+    def moves(self, _awake: bool) -> bool:
+        return self.indeterminate and self.stage.animated and self.box[2] > self.box[0]
+
+    def step(self, _now: float) -> None:
+        self._update()
+        self.stage.update_idletasks()
 
 
 class StatusLine:
     """Current status after the mark of the edition, which blinks while there is work."""
 
     MARK = 17
+    PACE = 8
 
     def __init__(self, stage: Stage, text: str) -> None:
         self.stage, self.text, self.mood = stage, text, "calm"
         self.box: Box = (0, 0, 0, 0)
-        self._clock = 0.0
+        self._dark = False
         self._label = self._light = 0
         stage.parts.append(self)
 
+    def release(self) -> None:
+        self.box = (0, 0, 0, 0)
+
     def say(self, text: str, mood: str = "calm") -> None:
+        changed = mood != self.mood
         self.text, self.mood = text, mood
         self._show()
+        if changed:
+            self.stage.wake()
 
     def place(self, box: Box) -> None:
         stage, theme = self.stage, self.stage.theme
@@ -744,7 +912,7 @@ class StatusLine:
         }
         self._light = stage.create_image(x0, middle - self.MARK // 2 - 1, anchor="nw")
         self._label = stage.write(x0 + self.MARK + 9, middle - 1, "", "strong")
-        stage.steppers.append(self)
+        stage.movers.append(self)
         self._show()
 
     def _show(self) -> None:
@@ -752,11 +920,17 @@ class StatusLine:
         if x1 > x0:
             text = self.stage.fit(self.text, "strong", x1 - x0 - self.MARK - 9)
             self.stage.itemconfigure(self._label, text=text)
-            self.stage.itemconfigure(self._light, image=self._marks[self.mood])
+            self._paint_mark()
 
-    def step(self, elapsed: float) -> None:
-        before, self._clock = int(self._clock / 0.53) % 2, self._clock + elapsed
-        after = int(self._clock / 0.53) % 2
-        if before != after and self.stage.animated:
-            dark = after and self.mood == "busy"
-            self.stage.itemconfigure(self._light, image=self._marks["calm" if dark else self.mood])
+    def _paint_mark(self) -> None:
+        self.stage.itemconfigure(self._light, image=self._marks["calm" if self._dark else self.mood])
+
+    def moves(self, _awake: bool) -> bool:
+        return self.box[2] > self.box[0] and self.stage.animated and (
+            self.mood == "busy" or self._dark)
+
+    def step(self, _now: float) -> None:
+        self._dark = self.mood == "busy" and not self._dark
+        self._paint_mark()
+        # Each area on its own: Tk repaints the box that holds everything that changed.
+        self.stage.update_idletasks()

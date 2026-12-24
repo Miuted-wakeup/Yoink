@@ -5,7 +5,7 @@ import io
 import shutil
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -13,23 +13,16 @@ from urllib.parse import urlsplit
 import yt_dlp
 from yt_dlp.utils import YoutubeDLError
 
-from engine.media import is_bot_check
-
-VIDEO_FORMATS: tuple[str, ...] = ("mp4", "mkv", "webm")
-AUDIO_FORMATS: tuple[str, ...] = ("mp3", "m4a", "wav", "flac", "opus")
-ALL_FORMATS: tuple[str, ...] = VIDEO_FORMATS + AUDIO_FORMATS
-
-VIDEO_QUALITIES: tuple[str, ...] = (
-    "best",
-    "2160",
-    "1440",
-    "1080",
-    "720",
-    "480",
-    "360",
-    "240",
+from engine.media import DownloadResult, is_bot_check
+from engine.options import (  # noqa: F401  (also imported from here)
+    ALL_FORMATS,
+    AUDIO_FORMATS,
+    AUDIO_QUALITIES,
+    DEFAULT_TEMPLATE,
+    VIDEO_FORMATS,
+    VIDEO_QUALITIES,
+    detect_ffmpeg,
 )
-AUDIO_QUALITIES: tuple[str, ...] = ("0", "320", "256", "192", "128", "96")
 
 # YouTube rejects some requests at random and accepts the same one a little later. Asking often
 # makes it reject more, so the pauses are few and grow.
@@ -55,22 +48,12 @@ class DownloadOptions:
     embed_thumbnail: bool = False
     download_subtitles: bool = False
     subtitle_langs: str = "es,en"
-    filename_template: str = "%(title)s.%(ext)s"
+    filename_template: str = DEFAULT_TEMPLATE
     playlist_items: str | None = None
     cookies_text: str | None = None
     cookies_from_browser: str | None = None
     format_sort: tuple[str, ...] = ()
     info: dict[str, Any] | None = None  # what yt-dlp already found for the only link of `urls`
-
-
-@dataclass
-class DownloadResult:
-    url: str
-    success: bool
-    title: str | None = None
-    filepath: str | None = None
-    error: str | None = None
-    filepaths: list[str] = field(default_factory=list)
 
 
 ProgressCallback = Callable[[dict[str, Any]], None]
@@ -100,11 +83,6 @@ class _YDLLogger:
     def error(self, msg: str) -> None:
         if self._log_cb:
             self._log_cb("error", msg)
-
-
-def detect_ffmpeg() -> str | None:
-    """Return the path to ffmpeg on PATH if available."""
-    return shutil.which("ffmpeg")
 
 
 def detect_js_runtimes() -> dict[str, dict[str, str | None]]:

@@ -95,6 +95,16 @@ class MediaAnalysis:
         return next((c for c in self.choices if c.id == choice_id), None)
 
 
+@dataclass
+class DownloadResult:
+    url: str
+    success: bool
+    title: str | None = None
+    filepath: str | None = None
+    error: str | None = None
+    filepaths: list[str] = field(default_factory=list)
+
+
 class AnalysisError(Exception):
     """`blocked` means that the site rejects this network; `causes` are the raw extractor errors."""
 

@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import ctypes
+import io
 import random
+import re
 import tkinter as tk
-from dataclasses import dataclass
-from functools import lru_cache
-from typing import Any
+from typing import Any, Iterator, NamedTuple
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from desktop import art
 from desktop.art import ASSETS, mix
+from desktop.screen import Picture, Surface
 
 
-@dataclass(frozen=True)
-class Theme:
+class Theme(NamedTuple):
     """One edition: a character, where it stands and the colours taken from its artwork."""
 
     key: str
@@ -104,18 +104,29 @@ def animations_enabled() -> bool:
         return True
 
 
-def style_title_bar(root: tk.Tk, colour: str, light: bool) -> None:
-    """Paint the native title bar (Windows 11; older versions ignore it)."""
+def _set_window(root: tk.Tk, attribute: int, value: int) -> None:
+    """Change an attribute of the native window; versions of Windows without it ignore it."""
     try:
-        root.update_idletasks()
         window = ctypes.windll.user32.GetParent(root.winfo_id())
-        red, green, blue = (int(colour[i : i + 2], 16) for i in (1, 3, 5))
-        for attribute, value in ((20, int(not light)), (35, blue << 16 | green << 8 | red)):
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                window, attribute, ctypes.byref(ctypes.c_int(value)), 4
-            )
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            window, attribute, ctypes.byref(ctypes.c_int(value)), 4)
     except (AttributeError, OSError):
         pass
+
+
+def style_title_bar(root: tk.Tk, colour: str, light: bool) -> None:
+    root.update_idletasks()
+    red, green, blue = (int(colour[i : i + 2], 16) for i in (1, 3, 5))
+    _set_window(root, 20, int(not light))
+    _set_window(root, 35, blue << 16 | green << 8 | red)
+
+
+def reveal(root: tk.Tk) -> None:
+    """Show the window once it is painted: Windows puts a white one on the screen before."""
+    _set_window(root, 13, 1)
+    root.deiconify()
+    root.update()
+    _set_window(root, 13, 0)
 
 
 # --- Sprites ----------------------------------------------------------------
@@ -127,38 +138,70 @@ FIGURES = {"rias": ("rias-full", 10, 2), "riyo": ("riyo-full", 16, 2), "rebecca"
 
 
 def strip_frames(name: str, count: int) -> list[Image.Image]:
-    with Image.open(ASSETS / name) as source:
+    """Frames of a sprite in their own size."""
+    with Image.open(ASSETS / "sprites" / f"{name}.png") as source:
         strip = source.convert("RGBA")
     width = strip.width // count
-    return [strip.crop((i * width, 0, (i + 1) * width, strip.height)) for i in range(count)]
+    return [strip.crop((x, 0, x + width, strip.height)) for x in range(0, strip.width, width)]
 
 
-@lru_cache(maxsize=8)
-def portrait(key: str) -> list[Image.Image]:
-    """Animated 52x52 portrait used as the button of the edition."""
-    return strip_frames(f"sprites/{key}.png", SPRITES[key])
+class Sprite:
+    """Character of pixel art: its different frames, as many are repeated, and their order."""
+
+    def __init__(self, name: str, count: int, zoom: float = 1) -> None:
+        frames = strip_frames(name, count)
+        pixels = [frame.tobytes() for frame in frames]
+        order = [pixels.index(one) for one in pixels]
+        different = sorted(set(order))
+        self.order = [different.index(one) for one in order]
+        self.frames = [frames[one] for one in different]
+        self.size = (round(frames[0].width * zoom), round(frames[0].height * zoom))
+
+    def draw(self, picture: Image.Image, number: int, x: int = 0, y: int = 0) -> None:
+        """Paste one of the different frames on a picture."""
+        frame = self.frames[number]
+        if frame.size != self.size:
+            frame = frame.resize(self.size, Image.NEAREST)
+        picture.paste(frame, (x, y), frame)
 
 
-@lru_cache(maxsize=8)
-def figure(key: str) -> list[Image.Image]:
-    name, count, scale = FIGURES[key]
-    return [frame.resize((frame.width * scale, frame.height * scale), Image.NEAREST)
-            for frame in strip_frames(f"sprites/{name}.png", count)]
+class Film:
+    """Portrait of Lain: JPEG pictures one after another, read and decoded one at a time."""
+
+    def __init__(self) -> None:
+        self._file = open(ASSETS / "lain-glitch.mjpeg", "rb")
+        data = self._file.read()
+        self._starts = [found.start() for found in re.finditer(b"\xff\xd8\xff\xe0", data)]
+        self._starts.append(len(data))
+
+    def __len__(self) -> int:
+        return len(self._starts) - 1
+
+    def frame(self, number: int) -> Image.Image:
+        start, end = self._starts[number : number + 2]
+        self._file.seek(start)
+        return Image.open(io.BytesIO(self._file.read(end - start)))
 
 
 # --- Scene ------------------------------------------------------------------
 
 
-@lru_cache(maxsize=2)
 def artwork(key: str) -> Image.Image:
     with Image.open(ASSETS / f"{key}.jpg") as picture:
         return picture.convert("RGB")
+
+
+Box = tuple[int, int, int, int]
 
 
 class Scene:
     """Artwork on one side and the panel of the edition on the other."""
 
     OVERLAP = 60  # the border of the panel is irregular, so the artwork continues below it
+    EDGE = 36  # part of the panel without controls, which is shown together with the artwork
+    GAP = 8
+    front: Box = (0, 0, 0, 0)  # what `Artwork` shows; the rest goes to the canvas
+    bands: list[tuple[Box, str]]  # plain rectangles over the colour of the panel
 
     def __init__(self, theme: Theme, width: int, height: int) -> None:
         self.theme, self.width, self.height = theme, width, height
@@ -166,6 +209,9 @@ class Scene:
         at_left = theme.side == "left"
         self.data = (self.character, width) if at_left else (0, width - self.character)
         self.open = (0, self.character) if at_left else (width - self.character, width)
+        edge = self.character + self.EDGE
+        self.front = (0, 0, edge, height) if at_left else (width - edge, 0, width, height)
+        self.bands = []
 
         picture = artwork(theme.key)
         scale = max(height / picture.height, (self.character + self.OVERLAP) / picture.width)
@@ -173,8 +219,13 @@ class Scene:
         centre = self.character / 2 if at_left else width - self.character / 2
         x = round(centre - theme.focus_x * size[0])
         x = min(x, 0) if at_left else max(x, width - size[0])
+        top = (size[1] - height + 1) // 2
+        seen = ((0, self.open[1] + self.OVERLAP) if at_left  # the panel covers the rest
+                else (self.open[0] - self.OVERLAP, width))
         self.image = Image.new("RGB", (width, height), theme.sheet)
-        self.image.paste(picture.resize(size, Image.LANCZOS), (x, (height - size[1]) // 2))
+        self.image.paste(art.enlarged(picture, size, (seen[0] - x, top, seen[1] - x, top + height),
+                                      Image.LANCZOS), (seen[0], 0))
+        del picture  # 9 MB
         art.draw_panel(self)
 
     def paste(self, picture: Image.Image, x: int, y: int) -> None:
@@ -187,34 +238,110 @@ class Scene:
                    x0, y0)
         return self.theme.field
 
+    def patches(self) -> list[Box]:
+        """Boxes with everything that is drawn on the panel.
 
-class Particles:
-    """A few sparks or petals in front of the artwork."""
+        Most of it is a plain colour, which as a picture would take the same memory as the rest.
+        """
+        plain = Image.new("RGB", self.image.size, self.theme.sheet)
+        for box, colour in self.bands:
+            plain.paste(colour, box)
+        drawn = ImageChops.difference(self.image, plain)
+        drawn.paste("#000000", self.front)
+        boxes = [(0, 0, *drawn.size)]
+        for axis in (0, 1, 0, 1):  # columns, their rows, the columns of each row...
+            boxes = [part for box in boxes for part in self._split(drawn, box, axis)]
+        return boxes
+
+    def _split(self, drawn: Image.Image, box: Box, axis: int) -> Iterator[Box]:
+        """Cut a box along the empty stripes that cross it."""
+        parts: list[Box] = []
+        for start in range(box[axis], box[axis + 2], self.GAP):
+            stripe = list(box)
+            stripe[axis], stripe[axis + 2] = start, min(start + self.GAP, box[axis + 2])
+            x, y = stripe[:2]
+            found = drawn.crop(tuple(stripe)).getbbox()
+            if found:
+                seen = (x + found[0], y + found[1], x + found[2], y + found[3])
+                if parts and seen[axis] - parts[-1][axis + 2] < self.GAP:
+                    last = parts.pop()
+                    seen = (min(last[0], seen[0]), min(last[1], seen[1]),
+                            max(last[2], seen[2]), max(last[3], seen[3]))
+                parts.append(seen)
+        yield from parts
+
+
+class Particle:
+    __slots__ = ("colour", "x", "y", "depth", "drift")
+
+    def __init__(self, colour: int, x: float, y: float, depth: float, drift: float) -> None:
+        self.colour, self.x, self.y, self.depth, self.drift = colour, x, y, depth, drift
+
+    @property
+    def box(self) -> Box:
+        size = 1.4 + 2.2 * self.depth
+        x, y = round(self.x), round(self.y)
+        return (x, y, max(x + 1, round(self.x + size)) + 1, max(y + 1, round(self.y + size)) + 1)
+
+
+class Artwork(Picture):
+    """The character of the edition, with a few sparks or petals in front."""
 
     COUNT = 14
+    PACE = 1
 
-    def __init__(self, canvas: tk.Canvas, scene: Scene) -> None:
-        self.canvas, self.scene = canvas, scene
-        self.fall = scene.theme.motion == "fall"
-        self.items: list[list[Any]] = []
-        for _ in range(self.COUNT):
-            item = canvas.create_oval(0, 0, 0, 0, outline="",
-                                      fill=random.choice(scene.theme.particles))
-            self.items.append([item, self._column(), random.uniform(0, scene.height),
-                               random.uniform(0.5, 1.0), random.uniform(-9, 9)])
+    def __init__(self, stage: Any) -> None:
+        super().__init__(stage)
+        self._patch = Surface(32, 32)  # each particle is drawn here with what is behind it
+        self._particles: list[Particle] = []
+        self._last = 0.0
+
+    def show_scene(self, scene: Scene, moving: bool) -> None:
+        x0, y0, x1, y1 = scene.front
+        surface = Surface(x1 - x0, y1 - y0)
+        surface.load(scene.image.crop(scene.front))
+        self._fall = scene.theme.motion == "fall"
+        self._open = (scene.open[0] - x0, scene.open[1] - x0)
+        self._particles = [
+            Particle(int(colour[5:7] + colour[3:5] + colour[1:3], 16), self._column(),
+                     random.uniform(0, scene.height), random.uniform(0.5, 1.0),
+                     random.uniform(-9, 9))
+            for colour in random.choices(scene.theme.particles, k=self.COUNT)] if moving else []
+        self.show(surface, x0, y0)
 
     def _column(self) -> float:
-        x0, x1 = self.scene.open
-        return random.uniform(x0 + 34, x1 - 34)
+        return random.uniform(self._open[0] + 34, self._open[1] - 34)
 
-    def step(self, elapsed: float) -> None:
-        for particle in self.items:
-            item, x, y, depth, drift = particle
-            y += (46 if self.fall else -34) * depth * elapsed
-            x += drift * elapsed
-            if not (-30 < y < self.scene.height + 30
-                    and self.scene.open[0] + 26 < x < self.scene.open[1] - 26):
-                x, y = self._column(), -20 if self.fall else self.scene.height + 20
-            particle[1], particle[2] = x, y
-            size = 1.4 + 2.2 * depth
-            self.canvas.coords(item, x, y, x + size, y + size)
+    def moves(self, awake: bool) -> bool:
+        return awake and self.used and bool(self._particles)
+
+    def step(self, now: float) -> None:
+        elapsed, self._last = min(now - self._last, 0.15), now
+        context = self.open()
+        for one in self._particles:
+            before = one.box
+            one.y += (46 if self._fall else -34) * one.depth * elapsed
+            one.x += one.drift * elapsed
+            if not (-30 < one.y < self.surface.height + 30
+                    and self._open[0] + 26 < one.x < self._open[1] - 26):
+                one.x, one.y = self._column(), -20 if self._fall else self.surface.height + 20
+                self._draw_over(context, one, one.box)
+                self.surface.copy(context, *before[:2], before[2] - before[0],
+                                  before[3] - before[1], *before[:2])
+            else:
+                self._draw_over(context, one, before)
+        self.close(context)
+
+    def draw(self, context: int) -> None:
+        super().draw(context)
+        for one in self._particles:
+            self._draw_over(context, one, one.box)
+
+    def _draw_over(self, context: int, one: Particle, before: Box) -> None:
+        """Draw a particle and erase it from where it was, at once so that it does not blink."""
+        now = one.box
+        x, y = min(before[0], now[0]), min(before[1], now[1])
+        width, height = max(before[2], now[2]) - x, max(before[3], now[3]) - y
+        self.surface.copy(self._patch.context, 0, 0, width, height, x, y)
+        self._patch.dot(one.colour, now[0] - x, now[1] - y, now[2] - x, now[3] - y)
+        self._patch.copy(context, x, y, width, height, 0, 0)
