@@ -9,10 +9,9 @@ from pathlib import Path
 
 import yt_dlp
 
-import core
-import engines
-from core import DownloadCancelledError, DownloadOptions
-from media import MediaItem, MediaKind, merge_probes
+from engine import core, sources
+from engine.core import DownloadCancelledError, DownloadOptions
+from engine.media import MediaItem, MediaKind, merge_probes
 
 ROUTES = {
     "/photo.jpg": ("image/jpeg", b"\xff\xd8photo"),
@@ -76,71 +75,71 @@ class HttpTests(unittest.TestCase):
 
     def test_download_writes_the_file(self):
         seen = []
-        target = engines.download_file(self.item("/photo.jpg", ext="jpg"), self.folder, seen.append)
+        target = sources.download_file(self.item("/photo.jpg", ext="jpg"), self.folder, seen.append)
         self.assertEqual(target.name, "file.jpg")
         self.assertEqual(target.read_bytes(), ROUTES["/photo.jpg"][1])
         self.assertEqual(seen[-1]["percent"], 100.0)
 
     def test_extension_follows_the_content_type(self):
-        wrong = engines.download_file(self.item("/mislabeled.jpg", ext="jpg"), self.folder)
+        wrong = sources.download_file(self.item("/mislabeled.jpg", ext="jpg"), self.folder)
         self.assertEqual(wrong.suffix, ".png")
-        missing = engines.download_file(self.item("/noext"), self.folder, stem="other")
+        missing = sources.download_file(self.item("/noext"), self.folder, stem="other")
         self.assertEqual(missing.name, "other.gif")
 
     def test_extension_follows_the_bytes_when_the_server_mislabels_them(self):
         # TikTok serves AAC in an M4A container as "audio/mpeg" with an .mp3 name.
         item = MediaItem(MediaKind.AUDIO, url=self.base + "/sound.mp3", ext="mp3")
-        self.assertEqual(engines.download_file(item, self.folder).suffix, ".m4a")
+        self.assertEqual(sources.download_file(item, self.folder).suffix, ".m4a")
 
     def test_fallback_is_used_when_the_main_url_fails(self):
         item = self.item("/gone.jpg", fallback=[self.base + "/photo.jpg"])
-        self.assertEqual(engines.download_file(item, self.folder).suffix, ".jpg")
+        self.assertEqual(sources.download_file(item, self.folder).suffix, ".jpg")
 
     def test_web_pages_are_rejected_without_leftovers(self):
-        with self.assertRaises(engines.DownloadFailed):
-            engines.download_file(self.item("/page"), self.folder)
+        with self.assertRaises(sources.DownloadFailed):
+            sources.download_file(self.item("/page"), self.folder)
         self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_non_http_urls_are_ignored(self):
         item = MediaItem(MediaKind.IMAGE, url="file:///C:/Windows/win.ini")
-        with self.assertRaises(engines.DownloadFailed):
-            engines.download_file(item, self.folder)
+        with self.assertRaises(sources.DownloadFailed):
+            sources.download_file(item, self.folder)
 
     def test_cancel_removes_the_partial_file(self):
         event = threading.Event()
         with self.assertRaises(DownloadCancelledError):
             # Cancel while the file is being written.
-            engines.download_file(
+            sources.download_file(
                 self.item("/photo.jpg"), self.folder, lambda _: event.set(), event
             )
         self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_opengraph_prefers_the_gif_and_ignores_embeds(self):
-        result = engines.probe_opengraph(self.base + "/post")
+        result = sources.probe_opengraph(self.base + "/post")
         self.assertEqual(result.title, "A & B")
         self.assertEqual([(i.kind, i.url) for i in result.items],
                          [(MediaKind.GIF, self.base + "/a.gif")])
 
     def test_direct_media_url_is_an_item(self):
-        result = engines.probe_opengraph(self.base + "/photo.jpg")
+        result = sources.probe_opengraph(self.base + "/photo.jpg")
         self.assertEqual((result.items[0].kind, result.items[0].ext), (MediaKind.IMAGE, "jpg"))
 
 
 class AdapterTests(unittest.TestCase):
     def test_gallery_messages_become_items(self):
-        item = engines.gallery_item(
+        item = sources.gallery_item(
             "ytdl:https://x.test/v", {"_fallback": iter(["https://x.test/v.mp4"]), "width": "0"}
         )
         self.assertEqual((item.engine, item.kind, item.width), ("ytdl", MediaKind.VIDEO, None))
         self.assertEqual(item.fallback, ["https://x.test/v.mp4"])
-        self.assertIsNone(engines.gallery_item("text:hello", {}))
-        titled = engines.gallery_item(
+        self.assertIsNone(sources.gallery_item("text:hello", {}))
+        titled = sources.gallery_item(
             "https://x.test/a.jpg", {"content": "Four more years. http://t.co/x"}
         )
         self.assertEqual(titled.title, "Four more years.")
 
     def test_ytdl_info_collects_heights_and_audio(self):
-        result = engines.ytdl_result({
+        result = sources.ytdl_result({
             "title": "T", "extractor": "youtube", "duration": 8, "formats": [
                 {"vcodec": "none", "acodec": "opus", "filesize": 100},
                 {"vcodec": "avc1", "acodec": "none", "height": 720, "width": 1280,
@@ -152,7 +151,7 @@ class AdapterTests(unittest.TestCase):
                          ({720: 1100}, {720: 1280}, True))
 
     def test_heights_ignore_gif_renditions(self):
-        result = engines.ytdl_result({"title": "T", "extractor": "imgur", "formats": IMGUR_FORMATS})
+        result = sources.ytdl_result({"title": "T", "extractor": "imgur", "formats": IMGUR_FORMATS})
         self.assertEqual(result.items[0].heights, {})
 
     def test_formats_without_height_can_be_selected(self):
@@ -168,19 +167,19 @@ class AdapterTests(unittest.TestCase):
                     self.assertEqual(chosen["format_id"], "mp4")
 
     def test_ytdl_flat_entries_are_a_playlist(self):
-        result = engines.ytdl_result(
+        result = sources.ytdl_result(
             {"entries": [{"_type": "url", "title": "a"}, {"_type": "url", "title": "b"}]}
         )
         self.assertTrue(result.is_playlist)
         self.assertEqual(result.count, 2)
 
     def test_long_playlists_report_their_real_size(self):
-        entries = [{"_type": "url", "title": str(n)} for n in range(engines.PLAYLIST_LIMIT)]
+        entries = [{"_type": "url", "title": str(n)} for n in range(sources.PLAYLIST_LIMIT)]
         declared = merge_probes(
-            engines.ytdl_result({"entries": entries, "playlist_count": 950}), None, None
+            sources.ytdl_result({"entries": entries, "playlist_count": 950}), None, None
         )
         self.assertEqual(declared.recommended.detail, "950 elementos")
-        unknown = merge_probes(engines.ytdl_result({"entries": entries}), None, None)
+        unknown = merge_probes(sources.ytdl_result({"entries": entries}), None, None)
         self.assertEqual(unknown.recommended.detail, "200 elementos o más")
 
 
@@ -205,7 +204,7 @@ class FfmpegTests(unittest.TestCase):
         cls.temp.cleanup()
 
     def convert(self, source, target, name):
-        output = engines.convert_with_ffmpeg(source, target, self.folder / f"{name}.{target}")
+        output = sources.convert_with_ffmpeg(source, target, self.folder / f"{name}.{target}")
         self.assertGreater(output.stat().st_size, 0)
         return output
 
@@ -231,8 +230,8 @@ class FfmpegTests(unittest.TestCase):
     def test_unreadable_input_gives_a_readable_error(self):
         broken = self.folder / "broken.mp4"
         broken.write_bytes(b"nope")
-        with self.assertRaisesRegex(engines.DownloadFailed, "ffmpeg no pudo"):
-            engines.convert_with_ffmpeg(broken, "gif", self.folder / "x.gif")
+        with self.assertRaisesRegex(sources.DownloadFailed, "ffmpeg no pudo"):
+            sources.convert_with_ffmpeg(broken, "gif", self.folder / "x.gif")
 
 
 if __name__ == "__main__":

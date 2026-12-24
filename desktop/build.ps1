@@ -3,7 +3,7 @@ param([switch]$GuiOnly)
 
 $ErrorActionPreference = "Stop"
 
-$ProjectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ProjectDir = Split-Path -Parent $PSScriptRoot
 $PythonExe = Join-Path $ProjectDir ".venv\Scripts\python.exe"
 
 if (-not (Test-Path -LiteralPath $PythonExe)) {
@@ -17,6 +17,9 @@ try {
         "--noconfirm",
         "--clean",
         "--onefile",
+        # Folders of the assets and of the icon are relative to the one of the spec.
+        "--specpath", "desktop",
+        "--paths", ".",
         "--collect-all", "yt_dlp",
         "--collect-all", "yt_dlp_ejs",
         "--collect-all", "gallery_dl",
@@ -39,14 +42,14 @@ try {
     )
 
     Write-Host "=== Compilando YTDownloader.exe (GUI) ==="
-    & $PythonExe @CommonArgs --windowed --icon "assets\app.ico" --add-data "assets;assets" --hidden-import PIL._tkinter_finder --name YTDownloader gui.py
+    & $PythonExe @CommonArgs --windowed --icon "assets\app.ico" --add-data "assets;assets" --hidden-import PIL._tkinter_finder --name YTDownloader desktop\gui.py
     if ($LASTEXITCODE -ne 0) {
         throw "Falló la compilación de YTDownloader.exe"
     }
 
     if (-not $GuiOnly) {
         Write-Host "=== Compilando ytdl.exe (CLI) ==="
-        & $PythonExe @CommonArgs --console --name ytdl downloader.py
+        & $PythonExe @CommonArgs --console --name ytdl desktop\cli.py
         if ($LASTEXITCODE -ne 0) {
             throw "Falló la compilación de ytdl.exe"
         }

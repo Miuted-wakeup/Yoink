@@ -19,17 +19,17 @@ if sys.stderr is None:
 
 from yt_dlp.version import __version__ as YTDLP_VERSION
 
-from core import (
+from engine.core import (
     AUDIO_QUALITIES,
     VIDEO_FORMATS,
     DownloadResult,
     detect_ffmpeg,
 )
-import gui_art as art
-import gui_theme as look
-from gui_commands import SHORTCUTS, ConsoleCommands
-from gui_console import TABS, TITLE_BAR, NaviPane, Terminal
-from gui_widgets import (
+from desktop import art
+from desktop import theme as look
+from desktop.commands import SHORTCUTS, ConsoleCommands
+from desktop.console import TABS, TITLE_BAR, NaviPane, Terminal
+from desktop.widgets import (
     Button,
     Choice,
     EditionTab,
@@ -39,8 +39,8 @@ from gui_widgets import (
     StatusLine,
     Toggle,
 )
-from media import AnalysisError, DownloadChoice, MediaAnalysis, clean_message
-from universal import CookieSource, UniversalOptions, analyze_url, download_choice
+from engine.media import AnalysisError, DownloadChoice, MediaAnalysis, clean_message
+from engine.universal import CookieSource, UniversalOptions, analyze_url, download_choice
 
 AUDIO_QUALITY_LABELS: dict[str, str] = {
     "0": "0 (Mejor VBR)",

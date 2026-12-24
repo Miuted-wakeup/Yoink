@@ -9,7 +9,7 @@ from typing import Any, Callable, Iterable
 
 from PIL import Image, ImageChops
 
-import gui_theme as look
+from desktop import theme as look
 
 TITLE_BAR = "#2e2e2e"
 TABS = 36  # height of the tab strip

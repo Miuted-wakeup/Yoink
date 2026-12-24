@@ -11,8 +11,8 @@ from typing import Any
 
 from PIL import Image
 
-import gui_art as art
-from gui_art import ASSETS, mix
+from desktop import art
+from desktop.art import ASSETS, mix
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ class Theme:
     particles: tuple[str, ...]
     motion: str  # "rise" or "fall"; empty for none
     light: bool = False
-    console: bool = False  # drawn as a terminal, see gui_console
+    console: bool = False  # drawn as a terminal, see console.py
 
     @property
     def text(self) -> str:

@@ -3,9 +3,9 @@ from PyInstaller.utils.hooks import collect_data_files
 from PyInstaller.utils.hooks import collect_submodules
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('assets', 'assets')]
+datas = []
 binaries = []
-hiddenimports = ['PIL._tkinter_finder']
+hiddenimports = []
 datas += collect_data_files('certifi')
 hiddenimports += collect_submodules('gallery_dl')
 hiddenimports += collect_submodules('mutagen')
@@ -18,8 +18,8 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
-    ['gui.py'],
-    pathex=[],
+    ['cli.py'],
+    pathex=['.'],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -38,18 +38,17 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='YTDownloader',
+    name='ytdl',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=False,
+    console=True,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['assets/app.ico'],
 )

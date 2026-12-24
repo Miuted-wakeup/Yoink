@@ -18,8 +18,8 @@ sys.path.insert(0, str(ROOT))
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps  # noqa: E402
 
-import gui_art as art  # noqa: E402
-import gui_theme as look  # noqa: E402
+from desktop import art  # noqa: E402
+from desktop import theme as look  # noqa: E402
 
 RES = ROOT / "android/app/src/main/res"
 OUT = ROOT / "android/app/src/main/assets/art"

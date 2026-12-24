@@ -9,9 +9,9 @@ from typing import Any, Callable, Iterable
 
 from PIL import Image, ImageTk
 
-import gui_art as art
-import gui_theme as look
-from gui_console import ConsoleScene, scanlines
+from desktop import art
+from desktop import theme as look
+from desktop.console import ConsoleScene, scanlines
 
 Box = tuple[int, int, int, int]
 

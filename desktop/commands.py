@@ -6,9 +6,9 @@ import tkinter as tk
 from pathlib import Path
 from typing import Any, Callable
 
-import gui_theme as look
-from core import AUDIO_QUALITIES, VIDEO_FORMATS
-from media import DownloadChoice, MediaAnalysis, MediaKind
+from desktop import theme as look
+from engine.core import AUDIO_QUALITIES, VIDEO_FORMATS
+from engine.media import DownloadChoice, MediaAnalysis, MediaKind
 
 SHORTCUTS = (("F1", "ayuda"), ("F2", "mp4"), ("F3", "mp3"), ("F4", "gif"), ("F5", "imagen"),
              ("F6", "pegar"), ("F7", "carpeta"), ("F8", "abrir"), ("F9", "ajustes"),

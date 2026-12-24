@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 import requests
 import yt_dlp
 
-from core import (
+from engine.core import (
     BLOCK_NOTICE,
     BLOCK_PAUSES,
     DownloadCancelledError,
@@ -34,7 +34,7 @@ from core import (
     is_youtube,
     light_first,
 )
-from media import (
+from engine.media import (
     AUDIO_EXTENSIONS,
     IMAGE_EXTENSIONS,
     VIDEO_EXTENSIONS,

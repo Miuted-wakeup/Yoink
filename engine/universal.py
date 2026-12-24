@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import engines
-from core import (
+from engine import sources
+from engine.core import (
     DownloadCancelledError,
     DownloadOptions,
     DownloadResult,
@@ -23,8 +23,7 @@ from core import (
     ProgressCallback,
     download_media,
 )
-from engines import CookieSource, DownloadFailed
-from media import (
+from engine.media import (
     AnalysisError,
     DownloadChoice,
     MediaAnalysis,
@@ -34,6 +33,7 @@ from media import (
     has_still_media,
     merge_probes,
 )
+from engine.sources import CookieSource, DownloadFailed
 
 DEFAULT_TEMPLATE = "%(title)s.%(ext)s"
 PLAYLIST_TEMPLATE = "%(playlist_index)03d - %(title).120B.%(ext)s"
@@ -95,14 +95,14 @@ def analyze_url(
         log_cb("info", f"Analizando: {url}")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        ytdl_future = pool.submit(engines.probe_ytdl, url, cookies, allow_playlist, log_cb)
-        gallery_future = pool.submit(engines.probe_gallery, url, cookies)
+        ytdl_future = pool.submit(sources.probe_ytdl, url, cookies, allow_playlist, log_cb)
+        gallery_future = pool.submit(sources.probe_gallery, url, cookies)
         ytdl, gallery = ytdl_future.result(), gallery_future.result()
 
     opengraph = None
     ytdl_needs_help = not ytdl.items and not gallery.items or ytdl.extractor == "generic"
     if not has_still_media(gallery) and ytdl_needs_help:
-        opengraph = engines.probe_opengraph(url)
+        opengraph = sources.probe_opengraph(url)
 
     analysis = merge_probes(ytdl, gallery, opengraph, url=url)
     if log_cb and analysis.truncated:
@@ -271,7 +271,7 @@ class _Job:
         destination = source.with_name(f"{source.stem}.{target}")
         if destination == source:
             destination = source.with_name(f"{source.stem} converted.{target}")
-        engines.convert_with_ffmpeg(
+        sources.convert_with_ffmpeg(
             source, target, destination, self.cancel_event, self.options.audio_quality
         )
         source.unlink()
@@ -295,7 +295,7 @@ class _Job:
             if not item.thumbnail:
                 raise DownloadFailed("Este contenido no tiene miniatura.")
             thumbnail = MediaItem(MediaKind.IMAGE, url=item.thumbnail)
-            engines.download_file(
+            sources.download_file(
                 thumbnail, folder, self.progress, self.cancel_event, self.item_stem(index)
             )
         elif item.engine == "ytdl":
@@ -321,12 +321,12 @@ class _Job:
                 if not item.fallback:
                     raise
                 direct = replace(item, url=item.fallback[0], fallback=item.fallback[1:])
-                engines.download_file(
+                sources.download_file(
                     direct, folder, self.progress, self.cancel_event, self.item_stem(index)
                 )
 
     def fetch_direct(self, index: int, item: MediaItem, folder: Path) -> None:
-        source = engines.download_file(
+        source = sources.download_file(
             item, folder, self.progress, self.cancel_event, self.item_stem(index)
         )
         target = self.choice.target

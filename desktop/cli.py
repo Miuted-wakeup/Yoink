@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 from typing import TextIO
 
-from core import (
+from engine.core import (
     ALL_FORMATS,
     AUDIO_QUALITIES,
     VIDEO_FORMATS,
@@ -16,8 +16,8 @@ from core import (
     download_media,
     get_available_qualities,
 )
-from media import AnalysisError, DownloadChoice, MediaAnalysis, MediaKind
-from universal import (
+from engine.media import AnalysisError, DownloadChoice, MediaAnalysis, MediaKind
+from engine.universal import (
     DEFAULT_TEMPLATE,
     CookieSource,
     UniversalOptions,

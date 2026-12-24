@@ -1,6 +1,6 @@
 import unittest
 
-from media import (
+from engine.media import (
     AnalysisError,
     MediaItem,
     MediaKind,

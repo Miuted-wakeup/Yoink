@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import yt_dlp
 from yt_dlp.utils import YoutubeDLError
 
-from media import is_bot_check
+from engine.media import is_bot_check
 
 VIDEO_FORMATS: tuple[str, ...] = ("mp4", "mkv", "webm")
 AUDIO_FORMATS: tuple[str, ...] = ("mp3", "m4a", "wav", "flac", "opus")

@@ -9,11 +9,10 @@ from unittest import mock
 import yt_dlp
 from yt_dlp.utils import DownloadError
 
-import core
-import engines
-from core import DownloadOptions
-from engines import CookieSource
-from media import explain_failure
+from engine import core, sources
+from engine.core import DownloadOptions
+from engine.sources import CookieSource
+from engine.media import explain_failure
 
 VIDEO = "https://youtu.be/II7TF2WXF2Q"
 QUICKJS = {"quickjs": {"path": "/bin/qjs"}}
@@ -51,9 +50,9 @@ class YoutubeTest(unittest.TestCase):
         self.fake = fake = FakeYtdl(*outcomes)
         with mock.patch("yt_dlp.YoutubeDL", fake), \
                 mock.patch.object(core, "BLOCK_PAUSES", (0, 0)), \
-                mock.patch.object(engines, "BLOCK_PAUSES", (0, 0)), \
+                mock.patch.object(sources, "BLOCK_PAUSES", (0, 0)), \
                 mock.patch.object(core, "detect_js_runtimes", return_value=runtimes), \
-                mock.patch.object(engines, "detect_js_runtimes", return_value=runtimes), \
+                mock.patch.object(sources, "detect_js_runtimes", return_value=runtimes), \
                 mock.patch.object(core, "detect_ffmpeg", return_value=ffmpeg):
             return function(), fake.calls
 
@@ -136,7 +135,7 @@ class DownloadTests(YoutubeTest):
 
 class AnalysisTests(YoutubeTest):
     def probe(self, *outcomes, url=VIDEO, **kwargs):
-        return self.run_with(lambda: engines.probe_ytdl(url, CookieSource(), False), *outcomes, **kwargs)
+        return self.run_with(lambda: sources.probe_ytdl(url, CookieSource(), False), *outcomes, **kwargs)
 
     def test_public_video_needs_no_javascript(self):
         result, calls = self.probe(FOUND)
@@ -155,7 +154,7 @@ class AnalysisTests(YoutubeTest):
 
 class BlockedNetworkTests(YoutubeTest):
     def probe(self, *outcomes, cookies=CookieSource()):
-        return self.run_with(lambda: engines.probe_ytdl(VIDEO, cookies, False), *outcomes)
+        return self.run_with(lambda: sources.probe_ytdl(VIDEO, cookies, False), *outcomes)
 
     def test_download_uses_the_analysis_without_asking_again(self):
         info = self.probe(FOUND)[0].info

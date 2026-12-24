@@ -4,11 +4,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import core
-import universal
-from core import DownloadResult
-from engines import CookieSource, DownloadFailed
-from media import AnalysisError, MediaAnalysis, MediaItem, MediaKind, build_choices
+from engine import core, universal
+from engine.core import DownloadResult
+from engine.sources import CookieSource, DownloadFailed
+from engine.media import AnalysisError, MediaAnalysis, MediaItem, MediaKind, build_choices
 
 
 def analysis_of(items, title="Post", engine="gallery", **kwargs):
@@ -73,7 +72,7 @@ class NameTests(TempDirTest):
 class DownloadTests(TempDirTest):
     def setUp(self):
         super().setUp()
-        patcher = mock.patch("engines.download_file", side_effect=fake_download)
+        patcher = mock.patch("engine.sources.download_file", side_effect=fake_download)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -131,7 +130,7 @@ class YtdlTests(TempDirTest):
                 (opts.output_dir / name).write_bytes(b"x")
             return [DownloadResult(url=opts.urls[0], success=success, error="boom")]
 
-        with mock.patch("universal.download_media", side_effect=fake_media):
+        with mock.patch("engine.universal.download_media", side_effect=fake_media):
             result = universal.download_choice(
                 analysis, analysis.choice(choice_id), self.folder, options
             )
