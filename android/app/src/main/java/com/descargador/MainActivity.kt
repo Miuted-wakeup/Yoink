@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(resources.getIdentifier("App_${edition(Settings.edition).key}", "style", packageName))
         super.onCreate(savedInstanceState)
+        Engine.start(this)
         paintBars(edition(Settings.edition))
         thread { Identity.publishShortcuts(this, (EDITIONS.firstOrNull { Identity.isCurrent(this, it.key) } ?: EDITIONS.first()).key) }
         if (savedInstanceState == null) readShortcut(intent)

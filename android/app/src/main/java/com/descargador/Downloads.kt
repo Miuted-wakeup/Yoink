@@ -22,8 +22,11 @@ enum class Phase(val active: Boolean = true) {
 /** File already in the gallery. */
 data class SavedFile(val uri: Uri, val name: String, val mime: String, val size: Long)
 
-/** One download. [preset] says what to take from the link, see [Analysis.pick]. */
-class Job(val url: String, val preset: String, analysis: Analysis? = null, val shared: Uri? = null) {
+/**
+ * One download. [preset] says what to take from the link, see [Analysis.pick], and [audio] is the
+ * bitrate chosen for it, if any.
+ */
+class Job(val url: String, val preset: String, analysis: Analysis? = null, val shared: Uri? = null, val audio: String? = null) {
     val id = numbers.incrementAndGet()
     var analysis by mutableStateOf(analysis)
     var choice by mutableStateOf<Choice?>(null)
@@ -39,7 +42,7 @@ class Job(val url: String, val preset: String, analysis: Analysis? = null, val s
     val status
         get() = when (phase) {
             Phase.WAITING -> "En cola"
-            Phase.ANALYZING -> "Buscando el contenido…"
+            Phase.ANALYZING -> detail.ifEmpty { "Buscando el contenido…" }
             Phase.DOWNLOADING -> detail.ifEmpty { "Descargando…" }
             Phase.CONVERTING -> "Preparando el archivo…"
             Phase.SAVING -> "Guardando en tu galería…"
@@ -62,6 +65,9 @@ object Downloads {
     private val listeners = mutableListOf<(Job) -> Unit>()
 
     fun find(id: Int) = jobs.firstOrNull { it.id == id }
+
+    /** The same download from the beginning. */
+    fun repeat(context: Context, job: Job) = add(context, Job(job.url, job.preset, job.analysis, job.shared, job.audio))
 
     fun add(context: Context, job: Job): Job {
         jobs.add(job)
@@ -91,6 +97,14 @@ object Finder {
         private set
     var message by mutableStateOf("")
         private set
+
+    /** Whether a session may solve the error of [message]. */
+    var needsLogin by mutableStateOf(false)
+        private set
+
+    /** Why it takes longer than usual, while [busy]. */
+    var notice by mutableStateOf("")
+        private set
     val chosen = mutableStateListOf<String>()
 
     private val main = Handler(Looper.getMainLooper())
@@ -103,14 +117,18 @@ object Finder {
         link = url
         analysis = null
         message = ""
+        notice = ""
         busy = true
         thread(name = "analysis") {
-            val result = runCatching { Engine.analyze(url, Settings.cookies, Settings.playlist) }
+            val result = runCatching {
+                Engine.analyze(url, Settings.cookies, Settings.playlist) { main.post { if (current == turn) notice = it } }
+            }
             main.post {
                 if (current != turn) return@post
                 busy = false
                 analysis = result.getOrNull()
                 message = result.exceptionOrNull()?.message.orEmpty()
+                needsLogin = (result.exceptionOrNull() as? EngineError)?.login == true
                 chosen.clear()
                 analysis?.let { chosen.add(it.recommended.id) }
                 whenReady(analysis)

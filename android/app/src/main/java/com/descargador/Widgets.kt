@@ -157,6 +157,17 @@ fun PlateButton(label: String, modifier: Modifier, main: Boolean = false, size: 
     }
 }
 
+/** One of several values; the chosen one is filled with the colour of the edition. */
+@Composable
+fun Chip(label: String, on: Boolean, modifier: Modifier, size: Number = 14.5f, onClick: () -> Unit) {
+    val edition = LocalEdition.current
+    Box(
+        modifier.plate(if (on) edition.accent else edition.button, if (on) mix(edition.accent, edition.text, .25f) else edition.line)
+            .clickable(role = Role.RadioButton, onClick = onClick),
+        Alignment.Center,
+    ) { Label(label, Modifier.padding(horizontal = 4.u), size, if (on) edition.onAccent else edition.text, strong = on, align = TextAlign.Center) }
+}
+
 /** Section title followed by the line of the edition. */
 @Composable
 fun Section(title: String, modifier: Modifier = Modifier) {

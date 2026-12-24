@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,8 +33,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,18 +46,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Small panel over the app that shared a link: it downloads without leaving that app. */
+/**
+ * Small panel over the app that shared a link: it asks for the format and downloads without
+ * leaving that app. The widget opens it too, with the link that was copied.
+ */
 class ShareActivity : ComponentActivity() {
     private var job by mutableStateOf<Job?>(null)
     private var asking by mutableStateOf(false)
     private var problem by mutableStateOf("")
+    private var pasting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Engine.start(this)
         val clear = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(SystemBarStyle.dark(clear), SystemBarStyle.dark(clear))
         if (Build.VERSION.SDK_INT >= 31) {
@@ -75,6 +80,24 @@ class ShareActivity : ComponentActivity() {
         receive(intent)
     }
 
+    /** The clipboard can only be read while the window has the focus. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && pasting) paste()
+    }
+
+    private fun paste() {
+        pasting = false
+        val link = copiedText(this)?.let(::findLinks)?.firstOrNull()
+        if (link != null) ask(link)
+        else problem = "No tienes ningún link copiado. Copia el enlace de la publicación y vuelve a tocar «Pegar link»."
+    }
+
+    private fun ask(link: String) {
+        asking = true
+        Finder.search(link)
+    }
+
     private fun receive(intent: Intent) {
         val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_TEXT), intent.getStringExtra(Intent.EXTRA_SUBJECT)).joinToString(" ")
         val link = findLinks(text).firstOrNull()
@@ -83,11 +106,10 @@ class ShareActivity : ComponentActivity() {
         job = null
         problem = ""
         asking = false
+        pasting = intent.action == MainActivity.ACTION_PASTE
         when {
-            link != null && preset == "ask" -> {
-                asking = true
-                Finder.search(link)
-            }
+            pasting -> if (hasWindowFocus()) paste()
+            link != null && preset == "ask" -> ask(link)
             link != null -> job = Downloads.add(this, Job(link, preset))
             file != null -> job = Downloads.add(this, Job("", "file", shared = file))
             else -> problem = "Lo que compartiste no tiene ningún link. Usa «Compartir» en la publicación o copia su enlace."
@@ -127,7 +149,9 @@ class ShareActivity : ComponentActivity() {
                 .clickable(remember { MutableInteractionSource() }, null, onClick = leave),
         ) {
             val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val top = maxHeight - 480.u - bottom
+            // The question needs room for the list of qualities.
+            val room by animateDpAsState(if (asking && (job?.analysis ?: Finder.analysis) != null) 650.u else 480.u, tween(260), label = "room")
+            val top = (maxHeight - room - bottom).coerceAtLeast(0.dp)
             Box(Modifier.fillMaxSize().graphicsLayer { translationY = (1 - shown.value) * size.height * .6f }) {
                 Panel(top)
                 if (!edition.console) Foot()
@@ -149,11 +173,11 @@ class ShareActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Summary(title: String, line: String, state: String, colour: Color) {
+    private fun Summary(title: String, line: String, state: String, colour: Color, size: Float = 1f) {
         val edition = LocalEdition.current
         val scale = when (edition.key) { "rebecca" -> .54f; "maka" -> .58f; "riyo", "schooldays" -> .65f; else -> .74f }
-        Row(Modifier.fillMaxWidth().height(146.u), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(158.u), Alignment.Center) { Mascot(Modifier.fillMaxWidth(), scale) }
+        Row(Modifier.fillMaxWidth().height((146 * size).u), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width((158 * size).u), Alignment.Center) { Mascot(Modifier.fillMaxWidth(), scale * size) }
             Spacer(Modifier.width(12.u))
             Column {
                 Label(title, size = 18, strong = true, lines = 2)
@@ -170,7 +194,7 @@ class ShareActivity : ComponentActivity() {
         val choice = job.choice
         val colour = when (job.phase) { Phase.FAILED -> edition.error; Phase.DONE -> edition.success; else -> edition.link }
         val doing = if (job.phase == Phase.DOWNLOADING && choice != null) "Descargando ${choice.label}" else job.status
-        Summary(job.title, listOfNotNull(found?.site, choice?.detail?.substringAfterLast(" · ")?.takeIf { ':' in it }).joinToString(" · "), doing, colour)
+        Summary(job.title, found?.line.orEmpty(), doing, colour)
         Spacer(Modifier.height(16.u))
         Row(Modifier.height(30.u), verticalAlignment = Alignment.CenterVertically) {
             val percent = if (job.phase == Phase.DONE) 100f else job.percent
@@ -193,29 +217,14 @@ class ShareActivity : ComponentActivity() {
             }
         }
         Spacer(Modifier.weight(1f))
-        Buttons {
+        if (job.phase == Phase.FAILED) Remedies(job.needsLogin, leave) { this@ShareActivity.job = Downloads.repeat(this@ShareActivity, job) }
+        else Buttons {
             when (job.phase) {
                 Phase.DONE -> {
                     PlateButton("Cerrar", Modifier.weight(1f).fillMaxHeight(), onClick = leave)
                     PlateButton("Ver", Modifier.weight(1f).fillMaxHeight(), true, 17) {
                         job.files.firstOrNull()?.let { Gallery.open(this@ShareActivity, it.uri, it.mime) }
                         finish()
-                    }
-                }
-                Phase.FAILED -> {
-                    val retry: () -> Unit = {
-                        this@ShareActivity.job = Downloads.add(this@ShareActivity, Job(job.url, job.preset, job.analysis, job.shared))
-                    }
-                    if (job.needsLogin) {
-                        PlateButton("Reintentar", Modifier.weight(1f).fillMaxHeight(), onClick = retry)
-                        PlateButton("Abrir ajustes", Modifier.weight(1f).fillMaxHeight(), true, 17) {
-                            Overlays.current = Overlay.SETTINGS
-                            startActivity(Intent(this@ShareActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            finish()
-                        }
-                    } else {
-                        PlateButton("Cerrar", Modifier.weight(1f).fillMaxHeight(), onClick = leave)
-                        PlateButton("Reintentar", Modifier.weight(1f).fillMaxHeight(), true, 17, onClick = retry)
                     }
                 }
                 else -> {
@@ -232,54 +241,96 @@ class ShareActivity : ComponentActivity() {
         )
     }
 
+    private val Analysis.line get() = listOf(site, duration).filter(String::isNotEmpty).joinToString(" · ")
+
+    /** Format and quality of the link, before or instead of the current download. */
     @Composable
     private fun ColumnScope.Options(leave: () -> Unit) {
         val edition = LocalEdition.current
-        val found = job?.analysis ?: Finder.analysis
+        val current = job
+        val found = current?.analysis ?: Finder.analysis
         if (found == null) {
             if (Finder.busy) {
-                Summary(Finder.link, "", "Buscando opciones…", edition.link)
+                Summary(Finder.link.substringAfter("://").removePrefix("www."), "", Finder.notice.ifEmpty { "Buscando formatos y calidades…" }, edition.link)
                 Spacer(Modifier.height(16.u))
                 Progress(-1f)
                 Spacer(Modifier.weight(1f))
                 Buttons { PlateButton("Cancelar", Modifier.weight(1f).fillMaxHeight()) { Finder.stop(); leave() } }
-            } else Problem(Finder.message, leave)
+            } else Problem(Finder.message, leave, Finder.needsLogin) { Finder.search(Finder.link) }
             return
         }
-        val chosen = remember(found.id) { mutableStateListOf(job?.choice?.id ?: found.pick("best", Settings.shareLimit)!!.id) }
-        Label(found.title, size = 18, strong = true)
-        Spacer(Modifier.height(4.u))
-        Section("Opciones de descarga")
-        LazyColumn(Modifier.weight(1f)) {
-            items(found.choices, key = { it.id }) { choice ->
-                OptionRow(choice.label, if (choice.side > 0) choice.detail.substringAfter("~", "").substringBefore(" · ") else choice.detail, choice.id in chosen) {
-                    if (!chosen.remove(choice.id)) chosen.add(choice.id)
-                }
+        fun isCurrent(option: Option) = current != null && option.choice.id == current.choice?.id &&
+            (option.audio == null || option.audio == (current.audio ?: Settings.audioQuality))
+
+        val formats = remember(found.id) { formats(found) }
+        var format by remember(found.id) {
+            mutableStateOf(
+                formats.firstOrNull { it.options.any(::isCurrent) }
+                    ?: Settings.formats.firstNotNullOfOrNull { name -> formats.firstOrNull { it.name == name } } ?: formats.first()
+            )
+        }
+        val chosen = remember(found.id) { mutableStateListOf(format.options.firstOrNull(::isCurrent) ?: format.usual(found)) }
+        Summary(found.title, found.line, "Elige formato y calidad", edition.link, .7f)
+        Spacer(Modifier.height(10.u))
+        Question(formats, format, chosen, {
+            format = it
+            chosen.clear()
+            chosen.add(it.usual(found))
+        }) { option ->
+            val whole = !option.choice.id.startsWith("item-")
+            if (!format.several || whole) {
+                chosen.clear()
+                chosen.add(option)
+            } else {
+                chosen.removeAll { !it.choice.id.startsWith("item-") } // "everything" already includes it
+                if (!chosen.remove(option)) chosen.add(option)
             }
         }
         Spacer(Modifier.height(10.u))
         Buttons {
             PlateButton("Cancelar", Modifier.weight(1f).fillMaxHeight()) {
-                job?.let(Downloads::cancel)
+                current?.let(Downloads::cancel)
                 leave()
             }
             PlateButton("Descargar", Modifier.weight(1f).fillMaxHeight(), true, 17, chosen.isNotEmpty()) {
-                val current = job
-                val picked = found.choices.filter { it.id in chosen }
+                Settings.formats = listOf(format.name) + Settings.formats
                 // What is already being downloaded is not started again.
-                val rest = picked.filter { it.id != current?.choice?.id || current.phase == Phase.CANCELLED }
-                if (current != null && current.choice !in picked) Downloads.cancel(current)
-                rest.forEach { job = Downloads.add(this@ShareActivity, Job(found.url, it.id, found)) }
+                val going = current != null && current.phase != Phase.CANCELLED && chosen.any(::isCurrent)
+                if (current != null && !going) Downloads.cancel(current)
+                chosen.filterNot { going && isCurrent(it) }.forEach {
+                    job = Downloads.add(this@ShareActivity, Job(found.url, it.choice.id, found, audio = it.audio))
+                }
                 asking = false
             }
         }
     }
 
     @Composable
-    private fun ColumnScope.Problem(text: String, leave: () -> Unit) {
+    private fun ColumnScope.Problem(text: String, leave: () -> Unit, needsLogin: Boolean = false, retry: (() -> Unit)? = null) {
         Summary("No se pudo descargar", "", text, LocalEdition.current.error)
         Spacer(Modifier.weight(1f))
-        Buttons { PlateButton("Cerrar", Modifier.weight(1f).fillMaxHeight(), true, 17, onClick = leave) }
+        Remedies(needsLogin, leave, retry)
+    }
+
+    /** Buttons of an error: asking again or, if the site wants a session, opening it. */
+    @Composable
+    private fun Remedies(needsLogin: Boolean, leave: () -> Unit, retry: (() -> Unit)?) = Buttons {
+        val half = Modifier.weight(1f).fillMaxHeight()
+        when {
+            retry == null -> PlateButton("Cerrar", half, true, 17, onClick = leave)
+            needsLogin -> {
+                PlateButton("Reintentar", half, onClick = retry)
+                PlateButton("Abrir ajustes", half, true, 17) {
+                    Overlays.current = Overlay.SETTINGS
+                    startActivity(Intent(this@ShareActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    finish()
+                }
+            }
+            else -> {
+                PlateButton("Cerrar", half, onClick = leave)
+                PlateButton("Reintentar", half, true, 17, onClick = retry)
+            }
+        }
     }
 
     @Composable

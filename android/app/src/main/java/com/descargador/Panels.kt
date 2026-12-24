@@ -79,20 +79,11 @@ private fun bottomSpace() = WindowInsets.navigationBars.asPaddingValues().calcul
 
 @Composable
 private fun <T> Picker(label: String, options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
-    val edition = LocalEdition.current
     Column(Modifier.padding(vertical = 6.u)) {
         Label(label)
         Spacer(Modifier.height(6.u))
         Row(Modifier.fillMaxWidth().height(40.u), Arrangement.spacedBy(8.u)) {
-            options.forEach { (option, name) ->
-                val on = option == value
-                Box(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .plate(if (on) edition.accent else edition.button, if (on) mix(edition.accent, edition.text, .25f) else edition.line)
-                        .clickable { onPick(option) },
-                    Alignment.Center,
-                ) { Label(name, Modifier.padding(horizontal = 4.u), 14.5f, if (on) edition.onAccent else edition.text, strong = on, align = TextAlign.Center) }
-            }
+            options.forEach { (option, name) -> Chip(name, option == value, Modifier.weight(1f).fillMaxHeight()) { onPick(option) } }
         }
     }
 }
@@ -109,7 +100,7 @@ fun SettingsPanel() = Drawer("Ajustes") {
     }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Section("Al compartir")
-        Picker("Cuando compartes un link", listOf(false to "Descargar directo", true to "Preguntarme"), Settings.askOnShare) { Settings.askOnShare = it }
+        Picker("Cuando compartes un link", listOf(true to "Preguntar formato", false to "Descargar directo"), Settings.askOnShare) { Settings.askOnShare = it }
         Picker("Calidad automática de los videos", listOf(720 to "Hasta 720p", 1080 to "Hasta 1080p", 0 to "La mejor"), Settings.shareLimit) { Settings.shareLimit = it }
         Spacer(Modifier.height(12.u))
         Section("Archivos")
@@ -137,13 +128,13 @@ fun SettingsPanel() = Drawer("Ajustes") {
         Spacer(Modifier.height(6.u))
         PlateButton("Importar cookies.txt", Modifier.fillMaxWidth().height(46.u)) { import.launch(arrayOf("text/plain", "application/octet-stream")) }
         Spacer(Modifier.height(16.u))
-        Section("Motor")
+        Section("Versión")
         Label(
-            update.ifEmpty { "Versión ${Engine.version.ifEmpty { "…" }}. Actualízalo si un sitio deja de funcionar." },
+            update.ifEmpty { "App ${context.appVersion} · motor ${Engine.version.ifEmpty { "…" }}. Actualiza el motor si un sitio deja de funcionar." },
             Modifier.padding(vertical = 6.u), 14, edition.muted, lines = 3,
         )
         Row(Modifier.fillMaxWidth().height(46.u), Arrangement.spacedBy(10.u)) {
-            PlateButton(if (restart) "Reiniciar la app" else "Buscar actualización", Modifier.weight(1f).fillMaxHeight(), main = restart) {
+            PlateButton(if (restart) "Reiniciar la app" else "Actualizar motor", Modifier.weight(1f).fillMaxHeight(), main = restart) {
                 if (restart) {
                     if (Downloads.active.isEmpty()) restart(context) else context.toast("Espera a que terminen las descargas.")
                 } else scope.launch {

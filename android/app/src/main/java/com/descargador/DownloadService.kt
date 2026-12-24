@@ -32,6 +32,7 @@ class DownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Engine.start(this)
         manager.createNotificationChannel(
             NotificationChannel(PROGRESS, "Descargas en curso", NotificationManager.IMPORTANCE_LOW)
         )
@@ -124,7 +125,11 @@ class DownloadService : Service() {
         }
         if (job.analysis == null) {
             if (!step(Phase.ANALYZING)) return null
-            job.analysis = Engine.analyze(job.url, Settings.cookies, Settings.playlist)
+            job.analysis = Engine.analyze(job.url, Settings.cookies, Settings.playlist) {
+                job.detail = it
+                notifyProgress(job, true)
+            }
+            job.detail = ""
         }
         val analysis = job.analysis!!
         val choice = analysis.pick(job.preset, Settings.shareLimit)
@@ -144,7 +149,7 @@ class DownloadService : Service() {
                 notifyProgress(job, false)
             }
         }
-        val result = Engine.download(job.id, analysis, choice.id, folder.path, Settings.engineOptions(), listener)
+        val result = Engine.download(job.id, analysis, choice.id, folder.path, Settings.engineOptions(job.audio), listener)
         if (result.cancelled || !job.phase.active) {
             job.phase = Phase.CANCELLED
             return null

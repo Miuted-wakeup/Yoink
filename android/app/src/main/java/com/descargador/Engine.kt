@@ -1,6 +1,7 @@
 package com.descargador
 
 import android.content.Context
+import android.os.Build
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -48,6 +49,17 @@ class ProgressListener(
         report(status, percent, speed, eta, index, total)
 }
 
+/** Called from Python while a link is analysed and it takes longer than usual. */
+class NoticeListener(private val report: (String) -> Unit) {
+    fun onNotice(text: String) = report(text)
+}
+
+val Context.appVersion: String get() = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+
+/** Length of the video, as in "3:24"; empty for a gallery. */
+val Analysis.duration
+    get() = choices.firstNotNullOfOrNull { it.detail.substringAfterLast(" · ").takeIf { part -> ':' in part } }.orEmpty()
+
 /** The Python engine of the desktop program. Every call blocks: never use it on the main thread. */
 object Engine {
     private val started = AtomicBoolean()
@@ -56,6 +68,7 @@ object Engine {
     @Volatile var version = ""
         private set
 
+    /** Called by the screens and the service, never by the widget: Python takes a while to start. */
     fun start(context: Context) {
         if (!started.compareAndSet(false, true)) return
         val app = context.applicationContext
@@ -63,8 +76,10 @@ object Engine {
             try {
                 if (!Python.isStarted()) Python.start(AndroidPlatform(app))
                 val bridge = Python.getInstance().getModule("bridge")
+                // Heads the record, so a copy of it says which version and phone it comes from.
+                val about = "Descargador ${app.appVersion} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}"
                 val versions = bridge.callAttr(
-                    "setup", app.filesDir.path, app.applicationInfo.nativeLibraryDir, app.cacheDir.path,
+                    "setup", app.filesDir.path, app.applicationInfo.nativeLibraryDir, app.cacheDir.path, about,
                 ).toString()
                 version = JSONObject(versions).optString("yt-dlp")
                 boot.complete(bridge)
@@ -86,14 +101,14 @@ object Engine {
         if (!data.optBoolean("login")) return EngineError(data.getString("error"))
         val text = when {
             Sessions.isOpen(url) -> "Tu sesión caducó o no tiene acceso a esto. Ciérrala y ábrela otra vez en Ajustes › Sesiones."
-            data.optBoolean("blocked") -> "YouTube bloqueó esta red. Cambia de Wi‑Fi a datos o inicia sesión en Ajustes › Sesiones."
+            data.optBoolean("blocked") -> "YouTube no deja pasar esta red ahora. Reintenta en un minuto, cambia de Wi‑Fi a datos o abre tu sesión en Ajustes."
             else -> "El sitio pide una sesión para ver esto. Ábrela en Ajustes › Sesiones."
         }
         return EngineError(text, true)
     }
 
-    fun analyze(url: String, cookies: String, playlist: Boolean): Analysis {
-        val data = JSONObject(bridge().callAttr("analyze", url, cookies, playlist).toString())
+    fun analyze(url: String, cookies: String, playlist: Boolean, notice: (String) -> Unit): Analysis {
+        val data = JSONObject(bridge().callAttr("analyze", url, cookies, playlist, NoticeListener(notice)).toString())
         if (data.has("error")) throw failure(data, url)
         return Analysis(
             data.getInt("id"), data.getString("url"), data.getString("site"), data.getString("title"),

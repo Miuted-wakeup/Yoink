@@ -43,7 +43,15 @@ object Settings {
     private lateinit var files: File
 
     var edition by Saved("edition", "rias")
-    var askOnShare by Saved("ask", false)
+    var askOnShare by Saved("ask", true)
+    private var recent by Saved("formats", "")
+
+    /** Formats chosen in the share panel, the last one first. */
+    var formats: List<String>
+        get() = recent.split(',')
+        set(value) {
+            recent = value.distinct().joinToString(",")
+        }
     var shareLimit by Saved("limit", 1080) // shorter side of the video; 0 for the best one
     var videoFormat by Saved("video", "mp4")
     var audioQuality by Saved("audio", "0")
@@ -69,9 +77,9 @@ object Settings {
         cookies = cookiesFile.takeIf { it.length() > 0 }?.path.orEmpty()
     }
 
-    /** Options understood by `bridge.download`. */
-    fun engineOptions(): JSONObject = JSONObject()
-        .put("video_format", videoFormat).put("audio_quality", audioQuality)
+    /** Options understood by `bridge.download`; [audio] replaces the usual quality of the audio. */
+    fun engineOptions(audio: String?): JSONObject = JSONObject()
+        .put("video_format", videoFormat).put("audio_quality", audio ?: audioQuality)
         .put("embed_metadata", metadata).put("embed_thumbnail", cover)
         .put("download_subtitles", subtitles).put("cookies", cookies)
 }

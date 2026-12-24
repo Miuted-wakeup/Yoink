@@ -12,6 +12,5 @@ class App : Application() {
         }
         Settings.load(this)
         History.load(this)
-        Engine.start(this)
     }
 }
