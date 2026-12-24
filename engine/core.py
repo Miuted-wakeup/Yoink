@@ -33,8 +33,8 @@ AUDIO_QUALITIES: tuple[str, ...] = ("0", "320", "256", "192", "128", "96")
 
 # YouTube rejects some requests at random and accepts the same one a little later. Asking often
 # makes it reject more, so the pauses are few and grow.
-BLOCK_PAUSES: tuple[int, ...] = (3, 8, 15)
-BLOCK_NOTICE = "YouTube está ocupado; sigo intentando…"
+BLOCK_PAUSES: tuple[int, ...] = (4, 10, 20, 40)
+BLOCK_NOTICE = "YouTube está ocupado; reintento en {} s…"
 # The links of an analysis expire after about six hours.
 ANALYSIS_LIFE = 2 * 3600
 
@@ -510,7 +510,7 @@ def download_media(
                     if pause is None:
                         raise
                     if log_cb:
-                        log_cb("warning", BLOCK_NOTICE)
+                        log_cb("warning", BLOCK_NOTICE.format(pause))
                     if (cancel_event or threading.Event()).wait(pause):
                         raise DownloadCancelledError("Descarga cancelada por el usuario.") from exc
 

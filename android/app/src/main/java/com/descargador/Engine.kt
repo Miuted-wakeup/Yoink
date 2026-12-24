@@ -107,8 +107,9 @@ object Engine {
         return EngineError(text, true)
     }
 
-    fun analyze(url: String, cookies: String, playlist: Boolean, notice: (String) -> Unit): Analysis {
-        val data = JSONObject(bridge().callAttr("analyze", url, cookies, playlist, NoticeListener(notice)).toString())
+    /** [job] is the number that [cancel] needs. */
+    fun analyze(job: Int, url: String, cookies: String, playlist: Boolean, notice: (String) -> Unit): Analysis {
+        val data = JSONObject(bridge().callAttr("analyze", job, url, cookies, playlist, NoticeListener(notice)).toString())
         if (data.has("error")) throw failure(data, url)
         return Analysis(
             data.getInt("id"), data.getString("url"), data.getString("site"), data.getString("title"),

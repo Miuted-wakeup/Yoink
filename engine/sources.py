@@ -202,9 +202,14 @@ def ytdl_result(info: dict[str, Any]) -> ProbeResult:
 
 
 def probe_ytdl(
-    url: str, cookies: CookieSource, allow_playlist: bool, log_cb: LogCallback | None = None
+    url: str,
+    cookies: CookieSource,
+    allow_playlist: bool,
+    log_cb: LogCallback | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> ProbeResult:
     pauses = iter(BLOCK_PAUSES)
+    cancelled = cancel_event or threading.Event()
 
     def ask(source: CookieSource, runtimes: dict[str, Any], patient: bool = True) -> ProbeResult:
         while True:
@@ -213,13 +218,14 @@ def probe_ytdl(
             if pause is None:
                 return result
             if log_cb:
-                log_cb("warning", BLOCK_NOTICE)
-            time.sleep(pause)
+                log_cb("warning", BLOCK_NOTICE.format(pause))
+            if cancelled.wait(pause):
+                return result
 
     if light_first(url):
         # A session is what YouTube asks for: use it instead of waiting.
         result = ask(CookieSource(), {}, patient=cookies.kind == "none")
-        if result.items:
+        if result.items or cancelled.is_set():
             return result
     return ask(cookies, detect_js_runtimes())
 

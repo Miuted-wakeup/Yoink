@@ -647,7 +647,8 @@ class YTDownloaderApp:
                 analysis, error = None, None
                 try:
                     analysis = analyze_url(
-                        url, cookies=cookies, allow_playlist=allow_playlist, log_cb=_on_log
+                        url, cookies=cookies, allow_playlist=allow_playlist, log_cb=_on_log,
+                        cancel_event=cancel,
                     )
                 except AnalysisError as exc:
                     error = str(exc)

@@ -113,7 +113,8 @@ object Finder {
     fun search(text: String, whenReady: (Analysis?) -> Unit = {}) {
         val url = findLinks(text).firstOrNull() ?: text.trim()
         if (url.isEmpty()) return
-        val current = ++turn
+        stop()
+        val current = turn
         link = url
         analysis = null
         message = ""
@@ -121,7 +122,7 @@ object Finder {
         busy = true
         thread(name = "analysis") {
             val result = runCatching {
-                Engine.analyze(url, Settings.cookies, Settings.playlist) { main.post { if (current == turn) notice = it } }
+                Engine.analyze(-current, url, Settings.cookies, Settings.playlist) { main.post { if (current == turn) notice = it } }
             }
             main.post {
                 if (current != turn) return@post
@@ -136,8 +137,10 @@ object Finder {
         }
     }
 
+    /** Searches have negative numbers for the engine and downloads positive ones. */
     fun stop() {
-        turn++
+        val old = turn++
+        if (busy) thread { Engine.cancel(-old) }
         busy = false
     }
 

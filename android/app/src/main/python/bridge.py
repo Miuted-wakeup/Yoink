@@ -183,7 +183,8 @@ def _side(analysis: Any, choice: Any) -> int:
     return min(width, height) if width else height
 
 
-def analyze(url: str, cookies: str, playlist: bool, listener: Any) -> str:
+def analyze(job: int, url: str, cookies: str, playlist: bool, listener: Any) -> str:
+    """`job` only serves to `cancel` it."""
     from engine import universal
     from engine.media import AnalysisError
     from engine.sources import CookieSource
@@ -194,14 +195,18 @@ def analyze(url: str, cookies: str, playlist: bool, listener: Any) -> str:
             listener.onNotice(message)
 
     source = CookieSource("file", cookies) if cookies else CookieSource()
+    event = _events.setdefault(job, threading.Event())
     try:
-        analysis = universal.analyze_url(url, cookies=source, allow_playlist=playlist, log_cb=report)
+        analysis = universal.analyze_url(
+            url, cookies=source, allow_playlist=playlist, log_cb=report, cancel_event=event)
     except AnalysisError as exc:
         log("error", " | ".join([f"{url}: {exc}", *exc.causes]))
         return json.dumps({"error": str(exc), "login": exc.needs_login, "blocked": exc.blocked})
     except Exception as exc:
         log("error", traceback.format_exc())
         return json.dumps({"error": f"No se pudo analizar el link: {exc}", "login": False})
+    finally:
+        _events.pop(job, None)
     number = next(_numbers)
     _analyses[number] = analysis
     for old in sorted(_analyses)[:-KEPT_ANALYSES]:

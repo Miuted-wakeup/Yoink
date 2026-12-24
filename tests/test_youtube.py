@@ -1,6 +1,7 @@
 """How YouTube is analysed and downloaded when it rejects links or JavaScript is slow."""
 
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -184,6 +185,17 @@ class BlockedNetworkTests(YoutubeTest):
         result, calls = self.download(BOT, BOT, BOT, BOT, cookies=None)
         self.assertEqual([c["js_runtimes"] for c in calls], [{}, {}, {}, QUICKJS])
         self.assertIn("not a bot", result.error)
+
+    def test_cancelled_analysis_does_not_ask_again(self):
+        cancelled, notices = threading.Event(), []
+
+        def log(level, message):  # the user cancels while it waits
+            notices.append(message)
+            cancelled.set()
+
+        result, calls = self.run_with(
+            lambda: sources.probe_ytdl(VIDEO, CookieSource(), False, log, cancelled), BOT, FOUND)
+        self.assertEqual((len(result.items), len(calls), len(notices)), (0, 1, 1))
 
     def test_session_is_used_without_waiting(self):
         with tempfile.TemporaryDirectory() as folder:

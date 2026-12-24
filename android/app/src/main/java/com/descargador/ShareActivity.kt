@@ -131,6 +131,7 @@ class ShareActivity : ComponentActivity() {
         val shown = remember { Animatable(0f) }
         val scope = rememberCoroutineScope()
         val leave: () -> Unit = {
+            if (asking && job == null) Finder.stop() // nobody waits for the answer any more
             scope.launch {
                 shown.animateTo(0f, tween(180))
                 finish()
@@ -255,7 +256,7 @@ class ShareActivity : ComponentActivity() {
                 Spacer(Modifier.height(16.u))
                 Progress(-1f)
                 Spacer(Modifier.weight(1f))
-                Buttons { PlateButton("Cancelar", Modifier.weight(1f).fillMaxHeight()) { Finder.stop(); leave() } }
+                Buttons { PlateButton("Cancelar", Modifier.weight(1f).fillMaxHeight(), onClick = leave) }
             } else Problem(Finder.message, leave, Finder.needsLogin) { Finder.search(Finder.link) }
             return
         }

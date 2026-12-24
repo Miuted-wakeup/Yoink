@@ -82,6 +82,7 @@ def analyze_url(
     cookies: CookieSource | None = None,
     allow_playlist: bool = False,
     log_cb: LogCallback | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> MediaAnalysis:
     """Inspect a link and return the download options that exist for it."""
     url = normalize_url(url)
@@ -95,7 +96,8 @@ def analyze_url(
         log_cb("info", f"Analizando: {url}")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        ytdl_future = pool.submit(sources.probe_ytdl, url, cookies, allow_playlist, log_cb)
+        ytdl_future = pool.submit(
+            sources.probe_ytdl, url, cookies, allow_playlist, log_cb, cancel_event)
         gallery_future = pool.submit(sources.probe_gallery, url, cookies)
         ytdl, gallery = ytdl_future.result(), gallery_future.result()
 

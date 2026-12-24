@@ -126,7 +126,7 @@ class DownloadService : Service() {
         }
         if (job.analysis == null) {
             if (!step(Phase.ANALYZING)) return null
-            job.analysis = Engine.analyze(job.url, Settings.cookies, Settings.playlist) {
+            job.analysis = Engine.analyze(job.id, job.url, Settings.cookies, Settings.playlist) {
                 job.detail = it
                 notifyProgress(job, true)
             }
