@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# One folder with two programs. YTDownloader.exe is the window and leaves the extractors out;
+# One folder with two programs. Yoink.exe is the window and leaves the extractors out;
 # ytdl.exe is the terminal tool, and also the engine that the window starts (see service.py).
 from pathlib import Path
 
@@ -28,7 +28,7 @@ def program(script, name, console, optimize=0, **options):
 
 
 window = program(
-    "gui.py", "YTDownloader", console=False, optimize=2,
+    "gui.py", "Yoink", console=False, optimize=2,
     datas=[(str(HERE / "assets"), "assets")],
     hiddenimports=["PIL._tkinter_finder"],
     excludes=UNUSED + EXTRACTORS + WINDOW_UNUSED)
@@ -41,4 +41,4 @@ engine = program(
                    for module in collect_submodules(package)],
     excludes=UNUSED + ["PIL", "tkinter"])
 
-COLLECT(*window, *engine, name="YTDownloader", upx=False)
+COLLECT(*window, *engine, name="Yoink", upx=False)

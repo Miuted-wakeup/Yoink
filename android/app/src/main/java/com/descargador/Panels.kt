@@ -119,7 +119,7 @@ fun SettingsPanel() = Drawer("Ajustes") {
             }
         }
         Label(
-            "Si no pasa nada, mantén presionada la pantalla de inicio y busca Descargador en Widgets.",
+            "Si no pasa nada, mantén presionada la pantalla de inicio y busca Yoink en Widgets.",
             Modifier.padding(vertical = 6.u), 14, edition.muted, lines = 2,
         )
         Spacer(Modifier.height(8.u))

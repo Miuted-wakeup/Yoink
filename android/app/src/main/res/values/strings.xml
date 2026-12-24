@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">Descargador</string>
-    <string name="share_name">Descargar</string>
-    <string name="widget_small_name">Descargador pequeño</string>
-    <string name="widget_start">Abre Descargador para activar este widget</string>
+    <string name="app_name">Yoink</string>
+    <string name="share_name">Yoink</string>
+    <string name="widget_small_name">Yoink pequeño</string>
+    <string name="widget_start">Abre Yoink para activar este widget</string>
     <string name="widget_text">Pega un link copiado y elige cómo descargarlo.</string>
 </resources>

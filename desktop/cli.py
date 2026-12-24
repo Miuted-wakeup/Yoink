@@ -177,7 +177,7 @@ def _print_log(level: str, msg: str) -> None:
 def run_interactive(cookies: CookieSource | None = None) -> int:
     _configure_stdio()
     cookies = cookies or CookieSource()
-    print("Descargador universal (yt-dlp + gallery-dl + ffmpeg)")
+    print("Yoink by Muted (yt-dlp + gallery-dl + ffmpeg)")
 
     urls = _ask_urls()
     allow_playlist = _ask_yes_no("¿Permitir descargar playlist completa si el link es una lista?")
@@ -233,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ytdl",
         description=(
-            "Descargador universal de videos, audio, imágenes y GIF "
+            "Yoink by Muted: descarga videos, audio, imágenes y GIF de cualquier red "
             "(yt-dlp + gallery-dl + ffmpeg). Sin -f analiza el link y descarga la opción "
             "recomendada. Sin argumentos inicia el modo interactivo."
         ),

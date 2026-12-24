@@ -14,8 +14,9 @@ try {
         throw "Falló la compilación. Si el programa está abierto, ciérralo y vuelve a intentarlo."
     }
 
+    $Folder = Join-Path $ProjectDir "dist\Yoink"
     Write-Host "`n=== Compilación completada ==="
-    Get-ChildItem -LiteralPath (Join-Path $ProjectDir "dist\YTDownloader") | Select-Object Name, Length, LastWriteTime
+    Get-ChildItem -LiteralPath $Folder | Select-Object Name, Length, LastWriteTime
 }
 finally {
     Pop-Location

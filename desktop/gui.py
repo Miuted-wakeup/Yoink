@@ -44,6 +44,7 @@ from engine.options import (
 if TYPE_CHECKING:
     from engine.media import DownloadChoice, DownloadResult, MediaAnalysis
 
+NAME = "Yoink by Muted"
 AUDIO_QUALITY_LABELS: dict[str, str] = {
     "0": "0 (Mejor VBR)",
     "320": "320 kbps",
@@ -59,10 +60,10 @@ SESSION_FIREFOX = "Firefox"
 _ENGINE_REST_MS = 60_000  # without work, before giving its memory back
 
 
-def _get_config_path() -> Path:
+def _get_config_path(folder: str = "Yoink") -> Path:
     appdata = os.environ.get("APPDATA")
     base = Path(appdata) if appdata else Path.home()
-    return base / "YTDownloader" / "config.json"
+    return base / folder / "config.json"
 
 
 def _default_output_dir() -> str:
@@ -82,6 +83,8 @@ def _load_config() -> dict[str, Any]:
         "theme": look.DEFAULT_THEME,
     }
     cfg_path = _get_config_path()
+    if not cfg_path.is_file():
+        cfg_path = _get_config_path("YTDownloader")  # its name before version 1.5
     try:
         if cfg_path.is_file():
             loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -124,13 +127,13 @@ def _format_eta(eta: int | float | None) -> str:
     return f"{mins:02d}:{secs:02d}"
 
 
-class YTDownloaderApp:
+class YoinkApp:
     MARGIN = 26
     WIDTH = 1200
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Descargador universal · Muted Edition")
+        self.root.title(NAME)
         height = max(660, min(780, self.root.winfo_screenheight() - 100))
         self.root.geometry(f"{self.WIDTH}x{height}")
         self.root.minsize(1060, 660)
@@ -330,12 +333,12 @@ class YTDownloaderApp:
         for y, title in sections:
             start = left + fonts["section"].measure(title) + 12
             scene.paste(art.divider(theme, right - start), start, y - 7)
-        title_width = fonts["title"].measure("Descargador universal")
+        title_width = fonts["title"].measure(NAME)
         title = None
         if theme.key == "rias":
             # The portraits take 60 pixels each at the end of the same line.
             limit = right - left - 60 * len(self.tabs) - 8
-            title = art.title_image("Descargador universal", theme, limit)
+            title = art.title_image(NAME, theme, limit)
         if title:
             scene.paste(title, left - 10, 24 - title.height // 2)
         scene.paste(art.title_mark(theme.key, title_width, theme), left, 38)
@@ -362,7 +365,7 @@ class YTDownloaderApp:
 
         # Title, editions and status
         if not title:
-            stage.write(left, 24, "Descargador universal", "title")
+            stage.write(left, 24, NAME, "title")
         self._edition_label = stage.write(left, 60, "", "edition", theme.link)
         self._name_edition(None)
         for control, box in tabs:
@@ -933,7 +936,7 @@ class YTDownloaderApp:
 def main() -> None:
     root = tk.Tk()
     root.withdraw()  # until everything is drawn
-    YTDownloaderApp(root)
+    YoinkApp(root)
     look.reveal(root)
     root.mainloop()
 

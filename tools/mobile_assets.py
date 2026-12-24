@@ -279,7 +279,7 @@ def foot(key: str, theme: look.Theme) -> Image.Image | None:
 
 
 def title(key: str, theme: look.Theme) -> Image.Image:
-    text, board = "Descargador universal", Board(340, 60)
+    text, board = "Yoink by Muted", Board(340, 60)
     if key == "rias":
         font = ImageFont.truetype("palab.ttf", px(28) * 2)
         room, box = px(15) * 2, font.getbbox(text)

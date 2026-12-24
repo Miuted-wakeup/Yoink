@@ -93,7 +93,7 @@ object Engine {
                 if (!Python.isStarted()) Python.start(AndroidPlatform(app))
                 val bridge = Python.getInstance().getModule("bridge")
                 // Heads the record, so a copy of it says which version and phone it comes from.
-                val about = "Descargador ${app.appVersion} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}"
+                val about = "Yoink ${app.appVersion} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}"
                 val versions = bridge.callAttr(
                     "setup", app.filesDir.path, app.applicationInfo.nativeLibraryDir, app.cacheDir.path, about,
                 ).toString()

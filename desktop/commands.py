@@ -67,7 +67,7 @@ class ConsoleCommands:
     def welcome(self) -> None:
         term = self._term
         term.print(("present day, present time", "title"))
-        term.print(("NAVI · descargador universal · yt-dlp " + self.app.ytdlp_version, "quiet"))
+        term.print(("NAVI · yoink by muted · yt-dlp " + self.app.ytdlp_version, "quiet"))
         term.print("")
         term.print("Pega un link y pulsa Enter para ver sus opciones.")
         term.print("O descarga directo: ", ("mp3", "command"), (" <link>", "accent"), ", ",

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "descargador"
+rootProject.name = "yoink"
 include(":app")

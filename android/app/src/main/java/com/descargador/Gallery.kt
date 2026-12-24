@@ -12,7 +12,7 @@ import java.io.InputStream
 
 /** Copies finished files to the shared folders of the phone. */
 object Gallery {
-    private const val FOLDER = "Descargador"
+    private const val FOLDER = "Yoink"
 
     fun publish(context: Context, file: File, subfolder: String): SavedFile {
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())

@@ -69,7 +69,7 @@ fun Splash(onDone: () -> Unit) {
             }
             Spacer(Modifier.height(14.u))
             Label(
-                if (edition.console) "present day, present time" else edition.name,
+                if (edition.console) "present day, present time" else "Yoink by Muted",
                 size = 18, color = edition.link, head = true,
             )
         }

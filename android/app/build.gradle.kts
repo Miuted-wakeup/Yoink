@@ -10,7 +10,7 @@ plugins {
 }
 
 android {
-    namespace = "com.descargador"
+    namespace = "com.descargador" // the name before 1.5: with another one, phones would not update
     compileSdk = 37
     buildToolsVersion = "36.0.0"
 
@@ -18,8 +18,8 @@ android {
         applicationId = "com.descargador"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
         ndk { abiFilters += "arm64-v8a" }
     }
 

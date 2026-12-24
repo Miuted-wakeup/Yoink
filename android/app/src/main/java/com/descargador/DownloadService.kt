@@ -41,7 +41,7 @@ class DownloadService : Service() {
                 .apply { setSound(null, null); enableVibration(false) }
         )
         lock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "descargador:download").apply { setReferenceCounted(false) }
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "yoink:download").apply { setReferenceCounted(false) }
         File(cacheDir, "jobs").deleteRecursively() // what was half done when the app was closed
     }
 
