@@ -22,9 +22,11 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 import requests
 import yt_dlp
 
-import core
 from core import (
+    BLOCK_NOTICE,
+    BLOCK_PAUSES,
     DownloadCancelledError,
+    LogCallback,
     ProgressCallback,
     _YDLLogger,
     detect_ffmpeg,
@@ -199,19 +201,27 @@ def ytdl_result(info: dict[str, Any]) -> ProbeResult:
     return result
 
 
-def probe_ytdl(url: str, cookies: CookieSource, allow_playlist: bool) -> ProbeResult:
+def probe_ytdl(
+    url: str, cookies: CookieSource, allow_playlist: bool, log_cb: LogCallback | None = None
+) -> ProbeResult:
+    pauses = iter(BLOCK_PAUSES)
+
+    def ask(source: CookieSource, runtimes: dict[str, Any], patient: bool = True) -> ProbeResult:
+        while True:
+            result = _probe_ytdl(url, source, allow_playlist, runtimes)
+            pause = next(pauses, None) if patient and is_bot_check(result.error) else None
+            if pause is None:
+                return result
+            if log_cb:
+                log_cb("warning", BLOCK_NOTICE)
+            time.sleep(pause)
+
     if light_first(url):
-        result = _probe_ytdl(url, CookieSource(), allow_playlist, {})
-        if is_bot_check(result.error):
-            # YouTube rejects networks, and IPv4 is a different one for it than IPv6.
-            usual = core.youtube_address
-            core.youtube_address = None if usual else "0.0.0.0"
-            result = _probe_ytdl(url, CookieSource(), allow_playlist, {})
-            if not result.items:
-                core.youtube_address = usual
+        # A session is what YouTube asks for: use it instead of waiting.
+        result = ask(CookieSource(), {}, patient=cookies.kind == "none")
         if result.items:
             return result
-    return _probe_ytdl(url, cookies, allow_playlist, detect_js_runtimes())
+    return ask(cookies, detect_js_runtimes())
 
 
 def _probe_ytdl(
@@ -228,7 +238,6 @@ def _probe_ytdl(
         "no_color": True,
         "logger": _YDLLogger(None),
         "js_runtimes": runtimes,
-        "source_address": core.youtube_address if is_youtube(url) else None,
     }
     try:
         text = cookies.read_text()
@@ -240,7 +249,10 @@ def _probe_ytdl(
             info = ydl.extract_info(url, download=False)
         if not info:
             return ProbeResult(source="ytdl", error="yt-dlp: no information")
-        return ytdl_result(info)
+        result = ytdl_result(info)
+        if is_youtube(url) and "entries" not in info:
+            result.info = ydl.sanitize_info(info, remove_private_keys=True)
+        return result
     except Exception as exc:
         return ProbeResult(source="ytdl", error=clean_message(f"{type(exc).__name__}: {exc}"))
 

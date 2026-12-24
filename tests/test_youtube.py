@@ -1,6 +1,7 @@
 """How YouTube is analysed and downloaded when it rejects links or JavaScript is slow."""
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,7 +30,7 @@ class FakeYtdl:
     """Answers each extraction with the next outcome and remembers the options it received."""
 
     def __init__(self, *outcomes):
-        self.outcomes, self.calls = list(outcomes), []
+        self.outcomes, self.calls, self.sessions = list(outcomes), [], []
 
     def __call__(self, opts):
         self.calls.append(opts)
@@ -37,24 +38,30 @@ class FakeYtdl:
         session.__enter__.return_value = session
         session.params = opts
         session.prepare_filename.return_value = "x.mp4"
-        session.extract_info.side_effect = [self.outcomes.pop(0)]
+        outcome = self.outcomes.pop(0)
+        session.extract_info.side_effect = [outcome]
+        session.process_ie_result.side_effect = [outcome]
+        session.sanitize_info.side_effect = lambda info, **_: {**info, "epoch": time.time()}
+        self.sessions.append(session)
         return session
 
 
 class YoutubeTest(unittest.TestCase):
     def run_with(self, function, *outcomes, runtimes=QUICKJS, ffmpeg="/bin/ffmpeg"):
-        fake = FakeYtdl(*outcomes)
+        self.fake = fake = FakeYtdl(*outcomes)
         with mock.patch("yt_dlp.YoutubeDL", fake), \
+                mock.patch.object(core, "BLOCK_PAUSES", (0, 0)), \
+                mock.patch.object(engines, "BLOCK_PAUSES", (0, 0)), \
                 mock.patch.object(core, "detect_js_runtimes", return_value=runtimes), \
                 mock.patch.object(engines, "detect_js_runtimes", return_value=runtimes), \
                 mock.patch.object(core, "detect_ffmpeg", return_value=ffmpeg):
             return function(), fake.calls
 
-    def download(self, *outcomes, url=VIDEO, media_format="mp4", **kwargs):
+    def download(self, *outcomes, url=VIDEO, media_format="mp4", info=None, cookies="secret", **kwargs):
         with tempfile.TemporaryDirectory() as folder:
             options = DownloadOptions(
                 urls=[url], output_dir=Path(folder), media_format=media_format,
-                video_quality="360", cookies_text="secret")
+                video_quality="360", cookies_text=cookies, info=info)
             results, calls = self.run_with(lambda: core.download_media(options), *outcomes, **kwargs)
         return results[0], calls
 
@@ -147,28 +154,52 @@ class AnalysisTests(YoutubeTest):
 
 
 class BlockedNetworkTests(YoutubeTest):
-    def setUp(self):
-        self.addCleanup(setattr, core, "youtube_address", None)
-
     def probe(self, *outcomes, cookies=CookieSource()):
         return self.run_with(lambda: engines.probe_ytdl(VIDEO, cookies, False), *outcomes)
 
-    def test_ipv4_is_tried_and_kept_for_the_download(self):
-        result, calls = self.probe(BOT, FOUND)
-        self.assertEqual((len(result.items), [c["source_address"] for c in calls]), (1, [None, "0.0.0.0"]))
-        _, downloads = self.download(FOUND)
-        self.assertEqual(downloads[0]["source_address"], "0.0.0.0")
-        _, others = self.download(FOUND, url="https://instagram.com/reel/x")
-        self.assertNotIn("source_address", others[0])
+    def test_download_uses_the_analysis_without_asking_again(self):
+        info = self.probe(FOUND)[0].info
+        result, calls = self.download(FOUND, info=info)
+        self.assertEqual((result.success, len(calls)), (True, 1))
+        self.fake.sessions[0].extract_info.assert_not_called()
 
-    def test_session_is_used_when_no_address_works(self):
+    def test_rejected_links_of_the_analysis_end_in_a_new_request(self):
+        result, calls = self.download(FORBIDDEN, NO_FORMAT, FOUND, info={**FOUND, "epoch": time.time()})
+        self.assertTrue(result.success)
+        self.assertIn("m3u8", calls[1]["format"])
+        self.assertEqual([s.extract_info.called for s in self.fake.sessions], [False, False, True])
+
+    def test_old_analysis_is_not_used(self):
+        self.download(FOUND, info={**FOUND, "epoch": time.time() - core.ANALYSIS_LIFE - 1})
+        self.fake.sessions[0].extract_info.assert_called_once()
+
+    def test_blocked_request_is_repeated(self):
+        result, calls = self.probe(BOT, BOT, FOUND)
+        self.assertEqual((len(result.items), [c["js_runtimes"] for c in calls]), (1, [{}] * 3))
+        result, calls = self.download(BOT, BOT, FOUND, cookies=None)
+        self.assertEqual((result.success, len({c["format"] for c in calls})), (True, 1))
+
+    def test_block_that_lasts_ends_with_the_full_method(self):
+        result, calls = self.probe(BOT, BOT, BOT, BOT)
+        self.assertEqual([c["js_runtimes"] for c in calls], [{}, {}, {}, QUICKJS])
+        result, calls = self.download(BOT, BOT, BOT, BOT, cookies=None)
+        self.assertEqual([c["js_runtimes"] for c in calls], [{}, {}, {}, QUICKJS])
+        self.assertIn("not a bot", result.error)
+
+    def test_session_is_used_without_waiting(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "cookies.txt")
             path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
-            result, calls = self.probe(BOT, BOT, FOUND, cookies=CookieSource("file", str(path)))
+            result, calls = self.probe(BOT, FOUND, cookies=CookieSource("file", str(path)))
         self.assertEqual(len(result.items), 1)
-        self.assertEqual(["cookiefile" in c for c in calls], [False, False, True])
-        self.assertEqual((calls[2]["js_runtimes"], core.youtube_address), (QUICKJS, None))
+        self.assertEqual(["cookiefile" in c for c in calls], [False, True])
+        result, calls = self.download(BOT, FOUND)
+        self.assertEqual((result.success, ["cookiefile" in c for c in calls]), (True, [False, True]))
+
+    def test_broken_ffmpeg_is_explained_at_once(self):
+        result, calls = self.download(DownloadError("ERROR: ... but ffmpeg is not installed. Aborting"))
+        self.assertEqual(len(calls), 1)
+        self.assertIn("ffmpeg no funciona", result.error)
 
     def test_error_tells_a_blocked_network_from_a_restricted_video(self):
         blocked, restricted = explain_failure([str(BOT)]), explain_failure([str(AGE)])

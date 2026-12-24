@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import copy
 import io
 import shutil
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import yt_dlp
-from yt_dlp.utils import DownloadError
+from yt_dlp.utils import YoutubeDLError
+
+from media import is_bot_check
 
 VIDEO_FORMATS: tuple[str, ...] = ("mp4", "mkv", "webm")
 AUDIO_FORMATS: tuple[str, ...] = ("mp3", "m4a", "wav", "flac", "opus")
@@ -27,9 +31,12 @@ VIDEO_QUALITIES: tuple[str, ...] = (
 )
 AUDIO_QUALITIES: tuple[str, ...] = ("0", "320", "256", "192", "128", "96")
 
-# Local address of the connections to YouTube: None lets the system choose and "0.0.0.0" only uses
-# IPv4. The analysis changes it when YouTube rejects the usual one.
-youtube_address: str | None = None
+# YouTube rejects some requests at random and accepts the same one a little later. Asking often
+# makes it reject more, so the pauses are few and grow.
+BLOCK_PAUSES: tuple[int, ...] = (3, 8, 15)
+BLOCK_NOTICE = "YouTube está ocupado; sigo intentando…"
+# The links of an analysis expire after about six hours.
+ANALYSIS_LIFE = 2 * 3600
 
 
 class DownloadCancelledError(Exception):
@@ -53,6 +60,7 @@ class DownloadOptions:
     cookies_text: str | None = None
     cookies_from_browser: str | None = None
     format_sort: tuple[str, ...] = ()
+    info: dict[str, Any] | None = None  # what yt-dlp already found for the only link of `urls`
 
 
 @dataclass
@@ -236,7 +244,6 @@ def build_ydl_opts(
         # YouTube lists links that it then rejects with a 403: try each one before choosing it.
         ydl_opts["check_formats"] = "selected"
         ydl_opts["concurrent_fragment_downloads"] = 4
-        ydl_opts["source_address"] = youtube_address
     only = "[protocol^=m3u8]" if hls else ""
 
     if progress_hooks:
@@ -336,27 +343,40 @@ def _resolve_output_filepath(
     return str(prepared.with_suffix(f".{target_fmt}")) if is_audio_format(target_fmt) else str(prepared)
 
 
-def _attempts(url: str, fmt: str, has_ffmpeg: bool) -> list[tuple[dict[str, bool], str]]:
-    """Ways of downloading a link, in order, each with the message that announces it."""
-    attempts: list[tuple[dict[str, bool], str]] = []
+def _attempts(
+    url: str, fmt: str, has_ffmpeg: bool, saved: bool = False
+) -> list[tuple[dict[str, bool], str]]:
+    """Ways of downloading a link, in order, each with the message that announces it.
+
+    `saved` starts with the links of the analysis, without asking the site again.
+    """
+    attempts: list[tuple[dict[str, bool], str]] = [({"saved": True}, "")] if saved else []
     light = light_first(url)
     if is_youtube(url):
+        fragments = "YouTube rechazó la descarga; intentando por fragmentos..."
+        if saved:
+            attempts.append(({"saved": True, "hls": True}, fragments))
         attempts += [
-            ({"light": light}, ""),
-            ({"light": light, "hls": True}, "YouTube rechazó la descarga; intentando por fragmentos..."),
+            ({"light": light}, "Pidiendo el video otra vez a YouTube..." if saved else ""),
+            ({"light": light, "hls": True}, fragments),
         ]
         if light:
             attempts.append(({}, "Intentando el método completo de YouTube; puede tardar un poco..."))
     else:
-        attempts.append(({}, ""))
+        attempts.append(({}, "Pidiendo el contenido otra vez al sitio..." if saved else ""))
     if not is_audio_format(fmt) and not (is_youtube(url) and has_ffmpeg):
         attempts.append((
             {"fallback": True}, "No se pudo combinar video+audio; intentando método alterno..."))
     return attempts
 
 
+_NO_FFMPEG = "ffmpeg is not installed"  # yt-dlp says it too when the program does not start
+
+
 def _main_error(url: str, errors: list[str]) -> str:
     """Error that explains a failed download: a missing format is only a consequence."""
+    if _NO_FFMPEG in errors[-1]:
+        return "El programa ffmpeg no funciona en este equipo, y sin él no se pueden unir video y audio."
     causes = [e for e in errors if "Requested format is not available" not in e]
     if is_youtube(url) and (not causes or "HTTP Error 403" in causes[-1]):
         return "YouTube rechazó la descarga. Espera unos minutos y vuelve a intentarlo."
@@ -458,11 +478,8 @@ def download_media(
         if log_cb:
             log_cb("info", f"[{idx}/{total}] Procesando: {url}")
 
-        attempts = _attempts(url, fmt, bool(ffmpeg_path))
-        errors: list[str] = []
-        for number, (attempt, note) in enumerate(attempts, start=1):
-            if number > 1 and log_cb:
-                log_cb("warning", note)
+        def _fetch(saved: bool = False, **attempt: bool) -> tuple[str | None, str | None]:
+            """Download once and return the title and the path of the file."""
             last_filepath[0] = None
             ydl_opts = build_ydl_opts(
                 options,
@@ -471,11 +488,42 @@ def download_media(
                 progress_hooks=[_progress_hook],
                 postprocessor_hooks=[_postprocessor_hook],
             )
-            try:
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                if saved:
+                    info = ydl.process_ie_result(copy.deepcopy(options.info), download=True)
+                else:
                     info = ydl.extract_info(url, download=True)
-                    filepath = _resolve_output_filepath(ydl, info, last_filepath[0], fmt)
-                    title = info.get("title") if isinstance(info, dict) else None
+                filepath = _resolve_output_filepath(ydl, info, last_filepath[0], fmt)
+                return info.get("title") if isinstance(info, dict) else None, filepath
+
+        pauses = iter(BLOCK_PAUSES)
+        has_session = options.cookies_text is not None or bool(options.cookies_from_browser)
+
+        def _fetch_patiently(attempt: dict[str, bool]) -> tuple[str | None, str | None]:
+            while True:
+                try:
+                    return _fetch(**attempt)
+                except YoutubeDLError as exc:
+                    # A session is what YouTube asks for: use it instead of waiting.
+                    wait = is_bot_check(str(exc)) and not (attempt.get("light") and has_session)
+                    pause = next(pauses, None) if wait else None
+                    if pause is None:
+                        raise
+                    if log_cb:
+                        log_cb("warning", BLOCK_NOTICE)
+                    if (cancel_event or threading.Event()).wait(pause):
+                        raise DownloadCancelledError("Descarga cancelada por el usuario.") from exc
+
+        info = options.info
+        saved = info is not None and time.time() - (info.get("epoch") or 0) < ANALYSIS_LIFE
+        attempts = _attempts(url, fmt, bool(ffmpeg_path), saved)
+        errors: list[str] = []
+        while attempts:
+            attempt, note = attempts.pop(0)
+            if errors and log_cb:
+                log_cb("warning", note)
+            try:
+                title, filepath = _fetch_patiently(attempt)
             except DownloadCancelledError as exc:
                 results.append(DownloadResult(url=url, success=False, error=str(exc)))
                 if log_cb:
@@ -484,8 +532,10 @@ def download_media(
             except Exception as exc:
                 errors.append(str(exc))
                 if log_cb:
-                    log_cb("error", f"Error [{idx}/{total}], intento {number}: {exc}")
-                if isinstance(exc, DownloadError) and number < len(attempts):
+                    log_cb("error", f"Error [{idx}/{total}], intento {len(errors)}: {exc}")
+                if is_bot_check(str(exc)):  # fragments need the request that was just rejected
+                    attempts = [a for a in attempts if not a[0].get("hls")]
+                if isinstance(exc, YoutubeDLError) and attempts and not (ffmpeg_path and _NO_FFMPEG in str(exc)):
                     continue
                 results.append(DownloadResult(url=url, success=False, error=_main_error(url, errors)))
                 break

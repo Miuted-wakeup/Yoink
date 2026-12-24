@@ -95,7 +95,7 @@ def analyze_url(
         log_cb("info", f"Analizando: {url}")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        ytdl_future = pool.submit(engines.probe_ytdl, url, cookies, allow_playlist)
+        ytdl_future = pool.submit(engines.probe_ytdl, url, cookies, allow_playlist, log_cb)
         gallery_future = pool.submit(engines.probe_gallery, url, cookies)
         ytdl, gallery = ytdl_future.result(), gallery_future.result()
 
@@ -256,6 +256,7 @@ class _Job:
             cookies_text=options.cookies.read_text(),
             cookies_from_browser="firefox" if options.cookies.kind == "firefox" else None,
             format_sort=options.format_sort,
+            info=self.analysis.info if url == self.analysis.url and playlist_items is None else None,
         )
         result = download_media(
             ytdl_options, progress_cb=self.progress, log_cb=self.log, cancel_event=self.cancel_event

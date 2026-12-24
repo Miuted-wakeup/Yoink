@@ -71,6 +71,7 @@ class ProbeResult:
     truncated: bool = False
     count: int = 0
     error: str | None = None
+    info: dict[str, Any] | None = None  # lets yt-dlp download without asking the site again
 
 
 @dataclass
@@ -84,6 +85,7 @@ class MediaAnalysis:
     truncated: bool = False
     is_playlist: bool = False
     count: int = 0
+    info: dict[str, Any] | None = None
 
     @property
     def recommended(self) -> DownloadChoice:
@@ -533,4 +535,5 @@ def merge_probes(
         truncated=chosen.truncated,
         is_playlist=playlist,
         count=count,
+        info=chosen.info,
     )
