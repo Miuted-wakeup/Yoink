@@ -19,6 +19,7 @@ from engine.options import (  # noqa: F401  (also imported from here)
     AUDIO_FORMATS,
     AUDIO_QUALITIES,
     DEFAULT_TEMPLATE,
+    FFMPEG_HELP,
     VIDEO_FORMATS,
     VIDEO_QUALITIES,
     detect_ffmpeg,
@@ -353,8 +354,10 @@ _NO_FFMPEG = "ffmpeg is not installed"  # yt-dlp says it too when the program do
 
 def _main_error(url: str, errors: list[str]) -> str:
     """Error that explains a failed download: a missing format is only a consequence."""
-    if _NO_FFMPEG in errors[-1]:
-        return "El programa ffmpeg no funciona en este equipo, y sin él no se pueden unir video y audio."
+    if any(_NO_FFMPEG in error for error in errors):
+        if detect_ffmpeg():
+            return "El programa ffmpeg no funciona en este equipo, y sin él no se pueden unir video y audio."
+        return f"Falta ffmpeg, y sin él no se pueden unir video y audio. {FFMPEG_HELP}"
     causes = [e for e in errors if "Requested format is not available" not in e]
     if is_youtube(url) and (not causes or "HTTP Error 403" in causes[-1]):
         return "YouTube rechazó la descarga. Espera unos minutos y vuelve a intentarlo."
@@ -382,7 +385,7 @@ def download_media(
     )
     if needs_ffmpeg and not ffmpeg_path:
         raise RuntimeError(
-            "No se encontró 'ffmpeg' en PATH. Es requerido para convertir audio o incrustar metadatos/miniaturas."
+            f"Falta ffmpeg, que convierte el audio y agrega metadatos y miniaturas. {FFMPEG_HELP}"
         )
     if not is_audio_format(fmt) and not ffmpeg_path and log_cb:
         log_cb(
@@ -513,7 +516,9 @@ def download_media(
                     log_cb("error", f"Error [{idx}/{total}], intento {len(errors)}: {exc}")
                 if is_bot_check(str(exc)):  # fragments need the request that was just rejected
                     attempts = [a for a in attempts if not a[0].get("hls")]
-                if isinstance(exc, YoutubeDLError) and attempts and not (ffmpeg_path and _NO_FFMPEG in str(exc)):
+                if _NO_FFMPEG in str(exc):  # the same links may have a file that needs no merging
+                    attempts = [({**attempt, "fallback": True}, note) for a, note in attempts if a.get("fallback")]
+                if isinstance(exc, YoutubeDLError) and attempts:
                     continue
                 results.append(DownloadResult(url=url, success=False, error=_main_error(url, errors)))
                 break

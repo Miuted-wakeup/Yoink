@@ -53,6 +53,9 @@ class UniversalOptions(NamedTuple):
     format_sort: tuple[str, ...] = ()  # preference between formats of the same choice
 
 
+FFMPEG_HELP = "Instálalo con «winget install Gyan.FFmpeg» y vuelve a abrir el programa."
+
+
 def detect_ffmpeg() -> str | None:
     """Return the path to ffmpeg on PATH if available."""
     return shutil.which("ffmpeg")

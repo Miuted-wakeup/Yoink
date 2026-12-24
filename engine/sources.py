@@ -24,6 +24,7 @@ import yt_dlp
 from engine.core import (
     BLOCK_NOTICE,
     BLOCK_PAUSES,
+    FFMPEG_HELP,
     DownloadCancelledError,
     LogCallback,
     ProgressCallback,
@@ -676,7 +677,7 @@ def convert_with_ffmpeg(
 ) -> Path:
     ffmpeg = detect_ffmpeg()
     if not ffmpeg:
-        raise DownloadFailed("Se necesita ffmpeg en PATH para convertir este archivo.")
+        raise DownloadFailed(f"Falta ffmpeg, que convierte este archivo. {FFMPEG_HELP}")
     command = [
         ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
         "-protocol_whitelist", "file,pipe", "-i", str(Path(source).resolve()),

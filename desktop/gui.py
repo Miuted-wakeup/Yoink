@@ -34,6 +34,7 @@ from desktop.widgets import (
 )
 from engine.options import (
     AUDIO_QUALITIES,
+    FFMPEG_HELP,
     VIDEO_FORMATS,
     CookieSource,
     UniversalOptions,
@@ -199,7 +200,7 @@ class YTDownloaderApp:
         if not self._has_ffmpeg:
             self._append_log(
                 "warning",
-                "Aviso: no se detectó 'ffmpeg' en PATH. Es necesario para convertir audio, imágenes o GIF y para combinar video de alta calidad.",
+                f"Falta ffmpeg, que convierte audio, imágenes y GIF y une los videos de alta calidad. {FFMPEG_HELP}",
             )
 
     def _build_ui(self) -> None:
