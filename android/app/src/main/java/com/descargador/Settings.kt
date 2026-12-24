@@ -52,6 +52,7 @@ object Settings {
         set(value) {
             recent = value.distinct().joinToString(",")
         }
+    var widgetSample by Saved("widget_sample", "") // edition and version that the menu of widgets shows
     var shareLimit by Saved("limit", 1080) // shorter side of the video; 0 for the best one
     var videoFormat by Saved("video", "mp4")
     var audioQuality by Saved("audio", "0")

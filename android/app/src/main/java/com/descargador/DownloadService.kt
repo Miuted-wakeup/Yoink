@@ -101,13 +101,17 @@ class DownloadService : Service() {
             if (saved != null) {
                 job.files = saved
                 History.add(saved)
+                Failures.remove(job.url)
                 job.phase = Phase.DONE
             }
         } catch (error: Throwable) {
             Journal.write(this, error)
             job.needsLogin = (error as? EngineError)?.login == true
             job.error = error.message ?: "La descarga falló."
-            if (job.phase.active) job.phase = Phase.FAILED
+            if (job.phase.active) {
+                job.phase = Phase.FAILED
+                Failures.add(job)
+            }
         } finally {
             folder.deleteRecursively()
             finishedNotice(job)
@@ -174,8 +178,8 @@ class DownloadService : Service() {
             .setLargeIcon(Icon.createWithBitmap(Pictures.avatar(this, edition, 192)))
     }
 
-    private fun open() = PendingIntent.getActivity(
-        this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+    private fun open(action: String? = null) = PendingIntent.getActivity(
+        this, 0, Intent(this, MainActivity::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
     )
 
     private fun progressNotice(job: Job?): Notification {
@@ -205,7 +209,7 @@ class DownloadService : Service() {
         if (job.phase == Phase.FAILED) {
             manager.notify(number, notice(READY).setContentTitle("No se pudo descargar").setContentText(job.error)
                 .setStyle(Notification.BigTextStyle().bigText(job.error))
-                .setContentIntent(open()).setAutoCancel(true).build())
+                .setContentIntent(open(MainActivity.ACTION_DOWNLOADS)).setAutoCancel(true).build())
             return
         }
         val first = job.files.firstOrNull() ?: return

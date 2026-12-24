@@ -5,10 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.text.TextPaint
@@ -132,7 +136,15 @@ object WidgetArt {
             val top = line - 310 * zoom
             piece(context, canvas, "panel_$key.webp", RectF(0f, max(0f, top), plan.w, plan.h), start, top, zoom)
             if (!plan.small && key in setOf("rias", "riyo", "schooldays")) {
-                piece(context, canvas, "foot_$key.webp", RectF(0f, line + 28, plan.w, plan.h), 0f, plan.h - 268 * zoom, zoom)
+                // Its drawing starts higher than there is room for, so it comes in softly.
+                val area = RectF(0f, line + 20, plan.w, plan.h)
+                canvas.saveLayer(area, null)
+                piece(context, canvas, "foot_$key.webp", area, 0f, plan.h - 268 * zoom, zoom)
+                canvas.drawRect(area, Paint().apply {
+                    shader = LinearGradient(0f, area.top, 0f, area.top + 60, 0, Color.Black.toArgb(), Shader.TileMode.CLAMP)
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                })
+                canvas.restore()
             }
         }
         val emblem = Pictures.decode(context, "backdrop_$key.webp")
@@ -218,9 +230,7 @@ object WidgetArt {
         paint.color = fill.toArgb()
         canvas.drawPath(shape, paint)
         if (main && !edition.console) {
-            paint.shader = android.graphics.LinearGradient(
-                0f, 0f, 0f, area.height(), 0, mix(fill, Color.Black, .75f).copy(alpha = .4f).toArgb(), android.graphics.Shader.TileMode.CLAMP,
-            )
+            paint.shader = LinearGradient(0f, 0f, 0f, area.height(), 0, mix(fill, Color.Black, .75f).copy(alpha = .4f).toArgb(), Shader.TileMode.CLAMP)
             canvas.drawPath(shape, paint)
             paint.shader = null
         }
@@ -263,7 +273,7 @@ object WidgetArt {
 
         if (plan.small) {
             write(state.short, 13f, 14f, if (state.tone == WidgetState.Tone.QUIET) edition.text else tone, centred = true)
-            state.percent?.let { bar(context, canvas, edition, RectF(0f, 19f, width, 28f), it) }
+            state.percent?.let { bar(context, canvas, edition, RectF(0f, 19f, width, if (edition.console) 26f else 28f), it, false) }
             return image
         }
         var y = 0f
@@ -290,11 +300,12 @@ object WidgetArt {
         return image
     }
 
-    private fun bar(context: Context, canvas: Canvas, edition: Edition, area: RectF, percent: Float) {
+    /** [number] writes the percent after the bar of the console. */
+    private fun bar(context: Context, canvas: Canvas, edition: Edition, area: RectF, percent: Float, number: Boolean = true) {
         val part = percent.coerceIn(0f, 100f) / 100
         if (edition.console) {
             val pen = pen(context, edition, 14f)
-            val cells = ((area.width() - pen.measureText("[] 100 %")) / pen.measureText("-")).toInt().coerceAtLeast(4)
+            val cells = ((area.width() - pen.measureText(if (number) "[] 100 %" else "[]")) / pen.measureText("-")).toInt().coerceAtLeast(4)
             var x = area.left
             fun type(text: String, colour: Color) {
                 pen.color = colour.toArgb()
@@ -306,7 +317,7 @@ object WidgetArt {
                 val on = cell < (cells * part).roundToInt()
                 type(if (on) "■" else "-", if (on) CONSOLE_BAR[if (cell < cells / 2) 0 else if (cell < cells * 8 / 10) 1 else 2] else edition.muted)
             }
-            type("]" + if (percent >= 0) " ${percent.toInt()} %" else " ···", edition.text)
+            type("]" + if (!number) "" else if (percent >= 0) " ${percent.toInt()} %" else " ···", edition.text)
             return
         }
         val shape = silhouette(edition.key, Size(area.width(), area.height()), 1f, .5f).asAndroidPath()

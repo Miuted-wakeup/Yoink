@@ -96,16 +96,18 @@ open class DownloadWidget : AppWidgetProvider() {
                 .onFailure { Journal.write(context, it) }
         }
 
-        /** The menu of widgets shows the chosen edition, where the phone allows it. */
+        /** The menu of widgets shows the chosen edition. Android 15 allows it, a few times per hour. */
         private fun suggest(context: Context) {
-            if (Build.VERSION.SDK_INT < 35) return
+            val sample = "${Settings.edition} ${context.appVersion}"
+            if (Build.VERSION.SDK_INT < 35 || Settings.widgetSample == sample) return
             runCatching {
-                for ((kind, width) in kinds.zip(listOf(WIDE, HIGH))) {
+                val shown = kinds.zip(listOf(WIDE, HIGH)).map { (kind, width) ->
                     val plan = WidgetPlan(edition(Settings.edition), width, HIGH, context.resources.displayMetrics.density)
                     AppWidgetManager.getInstance(context).setWidgetPreview(
-                        ComponentName(context, kind), AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, views(context, plan),
+                        ComponentName(context, kind), AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, views(context, plan, true),
                     )
                 }
+                if (shown.all { it }) Settings.widgetSample = sample
             }.onFailure { Journal.write(context, it) }
         }
 
@@ -126,13 +128,14 @@ open class DownloadWidget : AppWidgetProvider() {
             )
         }
 
-        fun state(): WidgetState {
+        private fun idle(last: String?) =
+            WidgetState("Copia un link", last?.let { "Último: $it" } ?: "y elige formato y calidad", "Copia un link y toca:")
+
+        private fun state(): WidgetState {
             val jobs = Downloads.jobs.toList()
             val job = jobs.lastOrNull { it.phase.active } ?: jobs.lastOrNull()
             return when (job?.phase) {
-                null, Phase.CANCELLED -> WidgetState(
-                    "Copia un link", History.entries.firstOrNull()?.let { "Último: ${it.title}" } ?: "y elige formato y calidad", "Copia un link y toca:",
-                )
+                null, Phase.CANCELLED -> idle(History.entries.firstOrNull()?.title)
                 Phase.DONE -> WidgetState(job.title, "Listo: ya está en tu galería", "Listo: ${job.title}", tone = WidgetState.Tone.SUCCESS)
                 Phase.FAILED -> WidgetState(job.title, "No se pudo: toca para ver por qué", "No se pudo descargar", tone = WidgetState.Tone.ERROR)
                 else -> {
@@ -145,8 +148,9 @@ open class DownloadWidget : AppWidgetProvider() {
             }
         }
 
-        fun views(context: Context, plan: WidgetPlan): RemoteViews {
-            val file = History.entries.firstOrNull()
+        /** [sample] leaves out the files of this phone. */
+        fun views(context: Context, plan: WidgetPlan, sample: Boolean = false): RemoteViews {
+            val file = if (sample) null else History.entries.firstOrNull()
             val views = context.layout(R.layout.widget)
             views.setImageViewBitmap(R.id.scene, WidgetArt.scene(context, plan, file != null))
             views.setOnClickPendingIntent(android.R.id.background, open(context, null))
@@ -154,7 +158,7 @@ open class DownloadWidget : AppWidgetProvider() {
             val figure = context.resources.getIdentifier("figure_${plan.edition.key}", "layout", context.packageName)
             views.place(context, plan, plan.figure, context.layout(figure))
             plan.status?.let { views.place(context, plan, it, context.layout(R.layout.widget_status)) }
-            views.status(context, plan, state())
+            views.status(context, plan, if (sample) idle(null) else state())
             val (main, second) = plan.buttons(file != null)
             views.touch(context, plan, main, "Pegar link", paste(context))
             if (second != null && file != null) {
@@ -171,7 +175,8 @@ open class DownloadWidget : AppWidgetProvider() {
             val picture = WidgetArt.status(context, plan, state) ?: return
             setImageViewBitmap(R.id.status, picture)
             setContentDescription(R.id.status, "${state.title}. ${state.line}")
-            setOnClickPendingIntent(R.id.status, open(context, if (state.percent != null) MainActivity.ACTION_DOWNLOADS else null))
+            val listed = state.percent != null || state.tone != WidgetState.Tone.QUIET
+            setOnClickPendingIntent(R.id.status, open(context, if (listed) MainActivity.ACTION_DOWNLOADS else null))
         }
 
         /** The area that answers to the finger is bigger than the drawn button. */

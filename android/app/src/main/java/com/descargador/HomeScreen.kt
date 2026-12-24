@@ -170,7 +170,7 @@ private fun Actions() {
     val context = LocalContext.current
     val edition = LocalEdition.current
     val active = Downloads.active
-    val done = Notices.last
+    val done = Notices.last?.takeIf { it in Downloads.jobs }
     Column {
         if (active.isNotEmpty()) {
             JobProgress(active.first(), active.size - 1)

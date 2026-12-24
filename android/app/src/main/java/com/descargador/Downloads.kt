@@ -67,7 +67,17 @@ object Downloads {
     fun find(id: Int) = jobs.firstOrNull { it.id == id }
 
     /** The same download from the beginning. */
-    fun repeat(context: Context, job: Job) = add(context, Job(job.url, job.preset, job.analysis, job.shared, job.audio))
+    fun repeat(context: Context, job: Job): Job {
+        forget(context, job.url)
+        return add(context, Job(job.url, job.preset, job.analysis, job.shared, job.audio))
+    }
+
+    /** Takes a failed download out of every screen. */
+    fun forget(context: Context, url: String) {
+        Failures.remove(url)
+        jobs.removeAll { it.phase == Phase.FAILED && it.url == url }
+        DownloadWidget.refresh(context)
+    }
 
     fun add(context: Context, job: Job): Job {
         jobs.add(job)
@@ -171,42 +181,69 @@ private val LINK = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 fun findLinks(text: String): List<String> =
     LINK.findAll(text).map { it.value.trimEnd('.', ',', ';', ')', ']', '"', '\'', '»', '>') }.distinct().toList()
 
-/** Finished downloads, newest first. */
-object History {
-    data class Entry(val title: String, val uri: String, val mime: String, val size: Long, val time: Long)
-
-    val entries = mutableStateListOf<Entry>()
+/** List of the screens that is kept in a file, newest first. */
+open class StoredList<T>(
+    private val name: String, private val limit: Int, private val read: (JSONObject) -> T, private val write: (T) -> JSONObject,
+) {
+    val entries = mutableStateListOf<T>()
     private lateinit var file: File
 
     fun load(context: Context) {
-        file = File(context.filesDir, "history.json")
+        file = File(context.filesDir, name)
         entries.clear()
-        runCatching {
-            JSONArray(file.readText()).objects().mapTo(entries) {
-                Entry(it.getString("title"), it.getString("uri"), it.getString("mime"), it.getLong("size"), it.getLong("time"))
-            }
-        }
+        runCatching { JSONArray(file.readText()).objects().mapTo(entries, read) }
     }
 
-    fun add(saved: List<SavedFile>) {
-        entries.addAll(0, saved.map { Entry(it.name, it.uri.toString(), it.mime, it.size, System.currentTimeMillis()) })
-        while (entries.size > 200) entries.removeAt(entries.lastIndex)
+    protected fun put(added: List<T>) {
+        entries.addAll(0, added)
+        while (entries.size > limit) entries.removeAt(entries.lastIndex)
         save()
     }
 
-    fun remove(uri: String) {
-        entries.removeAll { it.uri == uri }
-        save()
+    protected fun drop(test: (T) -> Boolean) {
+        if (entries.removeAll(test)) save()
     }
 
     private fun save() {
         val data = JSONArray()
-        entries.toList().forEach {
-            data.put(
-                JSONObject().put("title", it.title).put("uri", it.uri).put("mime", it.mime)
-                    .put("size", it.size).put("time", it.time)
-            )
-        }
+        entries.toList().forEach { data.put(write(it)) }
         runCatching { file.writeText(data.toString()) }
     }
+}
+
+/** Finished downloads. */
+object History : StoredList<History.Entry>(
+    "history.json", 200,
+    { Entry(it.getString("title"), it.getString("uri"), it.getString("mime"), it.getLong("size"), it.getLong("time")) },
+    { JSONObject().put("title", it.title).put("uri", it.uri).put("mime", it.mime).put("size", it.size).put("time", it.time) },
+) {
+    data class Entry(val title: String, val uri: String, val mime: String, val size: Long, val time: Long)
+
+    fun add(saved: List<SavedFile>) = put(saved.map { Entry(it.name, it.uri.toString(), it.mime, it.size, System.currentTimeMillis()) })
+
+    fun remove(uri: String) = drop { it.uri == uri }
+}
+
+/** Downloads that failed, one per link: the reason can be read later and they can be tried again. */
+object Failures : StoredList<Failures.Entry>(
+    "failures.json", 20,
+    {
+        Entry(
+            it.getString("url"), it.getString("preset"), it.optString("audio").ifEmpty { null },
+            it.getString("title"), it.getString("error"), it.getBoolean("login"),
+        )
+    },
+    {
+        JSONObject().put("url", it.url).put("preset", it.preset).put("audio", it.audio.orEmpty())
+            .put("title", it.title).put("error", it.error).put("login", it.login)
+    },
+) {
+    data class Entry(val url: String, val preset: String, val audio: String?, val title: String, val error: String, val login: Boolean)
+
+    fun add(job: Job) {
+        remove(job.url)
+        put(listOf(Entry(job.url, job.preset, job.audio, job.title, job.error, job.needsLogin)))
+    }
+
+    fun remove(url: String) = drop { it.url == url }
 }

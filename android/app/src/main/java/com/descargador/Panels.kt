@@ -187,8 +187,9 @@ fun DownloadsPanel() = Drawer("Mis descargas") {
     val context = LocalContext.current
     val edition = LocalEdition.current
     val active = Downloads.active
+    val failed = Failures.entries
     val saved = History.entries
-    if (active.isEmpty() && saved.isEmpty()) {
+    if (active.isEmpty() && failed.isEmpty() && saved.isEmpty()) {
         Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
             Mascot(Modifier.fillMaxWidth())
             Label("Todavía no has descargado nada", color = edition.muted)
@@ -203,6 +204,23 @@ fun DownloadsPanel() = Drawer("Mis descargas") {
                 Label(job.title, strong = true)
                 Spacer(Modifier.height(6.u))
                 JobProgress(job)
+            }
+        }
+        if (failed.isNotEmpty()) heading("No se pudieron descargar")
+        items(failed, key = { "failed-${it.url}" }) { entry ->
+            Column(Modifier.padding(vertical = 8.u)) {
+                Label(entry.title, strong = true)
+                Label(entry.error, Modifier.padding(top = 4.u), 14.5f, edition.error, lines = 5)
+                Row(Modifier.padding(top = 10.u).height(40.u), Arrangement.spacedBy(10.u)) {
+                    if (entry.url.isNotEmpty()) PlateButton("Reintentar", Modifier.width(118.u).fillMaxHeight(), true, 14.5f) {
+                        Downloads.forget(context, entry.url)
+                        Downloads.add(context, Job(entry.url, entry.preset, audio = entry.audio))
+                    }
+                    if (entry.login) PlateButton("Abrir ajustes", Modifier.width(128.u).fillMaxHeight(), size = 14.5f) {
+                        Overlays.current = Overlay.SETTINGS
+                    }
+                    PlateButton("Quitar", Modifier.width(92.u).fillMaxHeight(), size = 14.5f) { Downloads.forget(context, entry.url) }
+                }
             }
         }
         if (saved.isNotEmpty()) heading("Terminadas")

@@ -12,5 +12,6 @@ class App : Application() {
         }
         Settings.load(this)
         History.load(this)
+        Failures.load(this)
     }
 }
