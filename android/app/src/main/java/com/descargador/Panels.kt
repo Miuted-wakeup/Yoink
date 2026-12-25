@@ -126,6 +126,7 @@ fun SettingsPanel() = Drawer("Ajustes") {
         Section("Archivos")
         Picker("Formato de video", listOf("mp4", "mkv", "webm").map { it to it.uppercase() }, Settings.videoFormat) { Settings.videoFormat = it }
         Picker("Calidad de audio", listOf("0" to "Mejor", "320" to "320", "192" to "192", "128" to "128"), Settings.audioQuality) { Settings.audioQuality = it }
+        Picker("Ver videos y audios", listOf(true to "En Yoink", false to "En otra app"), Settings.ownPlayer) { Settings.ownPlayer = it }
         Spacer(Modifier.height(4.u))
         OptionRow("Guardar metadatos", "título, autor", Settings.metadata) { Settings.metadata = !Settings.metadata }
         OptionRow("Incrustar portada", "", Settings.cover) { Settings.cover = !Settings.cover }
@@ -243,7 +244,7 @@ fun DownloadsPanel() = Drawer("Mis descargas") {
         items(saved, key = { it.uri }) { entry ->
             Row(Modifier.fillMaxWidth().height(62.u), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).clickable {
-                    if (!Gallery.open(context, Uri.parse(entry.uri), entry.mime)) {
+                    if (!Gallery.show(context, Uri.parse(entry.uri), entry.mime, entry.title)) {
                         context.toast("Ese archivo ya no está en el celular.")
                         History.remove(entry.uri)
                     }

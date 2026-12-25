@@ -191,7 +191,7 @@ open class DownloadWidget : AppWidgetProvider() {
             val (main, second) = plan.buttons(file != null)
             views.touch(context, plan, main, "Pegar link", paste(context))
             if (second != null && file != null) {
-                val intent = Gallery.viewIntent(Uri.parse(file.uri), file.mime)
+                val intent = Gallery.showIntent(context, Uri.parse(file.uri), file.mime, file.title)
                 views.touch(context, plan, second, "Ver la última descarga", PendingIntent.getActivity(context, 3, intent, FLAGS))
             }
             return views

@@ -192,7 +192,7 @@ private fun Recents(modifier: Modifier) {
             last.forEach { entry ->
                 val uri = Uri.parse(entry.uri)
                 Column(Modifier.weight(1f).clickable(role = Role.Button) {
-                    if (!Gallery.open(context, uri, entry.mime)) {
+                    if (!Gallery.show(context, uri, entry.mime, entry.title)) {
                         context.toast("Ese archivo ya no está en el celular.")
                         History.remove(entry.uri)
                     }
@@ -281,7 +281,7 @@ private fun Actions() {
                 val failed = done.phase == Phase.FAILED
                 Label(done.status, Modifier.weight(1f), 15, if (failed) edition.error else edition.success, lines = 2)
                 done.files.firstOrNull()?.let { file ->
-                    PlateButton("Ver", Modifier.size(84.u, 40.u), size = 15) { Gallery.open(context, file.uri, file.mime) }
+                    PlateButton("Ver", Modifier.size(84.u, 40.u), size = 15) { Gallery.show(context, file.uri, file.mime, file.name) }
                 }
             }
             Spacer(Modifier.height(10.u))

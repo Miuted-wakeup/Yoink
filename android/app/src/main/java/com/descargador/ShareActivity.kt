@@ -246,7 +246,7 @@ class ShareActivity : ComponentActivity() {
                 Phase.DONE -> {
                     PlateButton("Cerrar", Modifier.weight(1f).fillMaxHeight(), onClick = leave)
                     PlateButton("Ver", Modifier.weight(1f).fillMaxHeight(), true, 17) {
-                        job.files.firstOrNull()?.let { Gallery.open(this@ShareActivity, it.uri, it.mime) }
+                        job.files.firstOrNull()?.let { Gallery.show(this@ShareActivity, it.uri, it.mime, it.name) }
                         finish()
                     }
                 }

@@ -221,7 +221,7 @@ class DownloadService : Service() {
         val first = job.files.firstOrNull() ?: return
         val detail = if (job.files.size > 1) "${job.files.size} archivos · ${job.title}"
         else "${first.name} · ${formatSize(first.size)}"
-        val view = PendingIntent.getActivity(this, number, Gallery.viewIntent(first.uri, first.mime), FLAGS)
+        val view = PendingIntent.getActivity(this, number, Gallery.showIntent(this, first.uri, first.mime, first.name), FLAGS)
         val uris = job.files.map { it.uri }
         val mime = if (job.files.all { it.mime == first.mime }) first.mime else first.mime.substringBefore('/') + "/*"
         val share = PendingIntent.getActivity(this, number + 100_000, Gallery.shareIntent(uris, mime), FLAGS)
