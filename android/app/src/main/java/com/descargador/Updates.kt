@@ -1,7 +1,9 @@
 package com.descargador
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import java.io.IOException
@@ -11,12 +13,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * The extractors change by themselves.
+ * The extractors change by themselves, and the app says when the repository has a new version of it.
  *
- * It looks once a day at most, and only with the app in front. The questions are two requests of 5 KB; Python only
+ * It looks once a day at most, and only with the app in front. The questions are three requests of 5 KB; Python only
  * starts if there is something to download, and that waits for a network without a limit of data.
  */
 object Updates {
+    private const val REPOSITORY = "Miuted-wakeup/Yoink"
     private const val DAY = 24
     private const val SOON = 4000L // the screen, or the link that was shared, goes first
     private val main = Handler(Looper.getMainLooper())
@@ -24,6 +27,14 @@ object Updates {
     private val hour get() = (System.currentTimeMillis() / 3_600_000).toInt()
 
     val busy get() = looking.get()
+
+    /** Version of the app newer than the installed one; empty if the last look found none. */
+    val news get() = Settings.latest.takeIf { newer(it, BuildConfig.VERSION_NAME) }.orEmpty()
+
+    /** The page of the last version, with its notes. */
+    fun open(context: Context) = context.startActivity(
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$REPOSITORY/releases/latest")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
 
     fun lookSoon(context: Context) {
         val app = context.applicationContext
@@ -35,6 +46,7 @@ object Updates {
         if (!looking.compareAndSet(false, true)) return
         thread(name = "updates") {
             try {
+                Settings.latest = last(REPOSITORY)
                 val engine = Settings.engine
                 val free = !app.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
                 if (engine.isNotEmpty() && free && (
@@ -49,6 +61,19 @@ object Updates {
                 Rest.check()
             }
         }
+    }
+
+    /** The same asked by the user: what to say and whether the app has to start again. It blocks. */
+    fun look(): Pair<String, Boolean> {
+        val (engine, changed) = Engine.update()
+        val app = try {
+            Settings.latest = last(REPOSITORY)
+            Settings.looked = hour
+            news.let { if (it.isEmpty()) "Yoink ${BuildConfig.VERSION_NAME} es la última versión." else "Ya está Yoink $it." }
+        } catch (error: IOException) {
+            "No se pudo consultar GitHub."
+        }
+        return "$engine $app" to changed
     }
 
     /**

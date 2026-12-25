@@ -52,9 +52,12 @@ Pensado para publicaciones de YouTube, X (Twitter), Instagram, Pinterest, TikTok
 
 ## Actualizaciones
 
-Una vez al día, con Yoink abierto, busca un motor más nuevo (`yt-dlp` y `gallery-dl`). Si lo hay, lo descarga de PyPI, comprueba su suma SHA-256 y lo usa a partir del siguiente link; en el celular, a partir de la siguiente vez que abras la aplicación. Si falla, vuelve al que trae el programa. Espera 24 horas desde que se publica, por si lo retiran, y en el celular solo lo descarga con una red sin límite de datos.
+Una vez al día, con Yoink abierto, revisa dos cosas:
 
-Solo consulta GitHub y PyPI, sin enviar datos tuyos. En el celular se apaga con «Autoactualizar», en Ajustes. En el PC puedes buscar a mano con `ytdl.exe --update` o con `actualizar` en la edición Lain, que no esperan las 24 horas, y se apaga con `autoactualizar` en esa misma edición o con `"auto_update": false` en `config.json`.
+- **El motor** (`yt-dlp` y `gallery-dl`): si hay uno más nuevo, lo descarga de PyPI, comprueba su suma SHA-256 y lo usa a partir del siguiente link; en el celular, a partir de la siguiente vez que abras la aplicación. Si falla, vuelve al que trae el programa. Espera 24 horas desde que se publica, por si lo retiran, y en el celular solo lo descarga con una red sin límite de datos.
+- **Yoink**: si este repositorio tiene una versión nueva, en el celular sale en Ajustes un botón que abre su página. En el PC lo dicen `ytdl.exe --update` y la edición Lain, con `actualizar`. No se instala sola.
+
+Solo consulta GitHub y PyPI, sin enviar datos tuyos. En el celular se apaga con «Autoactualizar», en Ajustes, y ahí mismo puedes buscar a mano, que no espera las 24 horas. En el PC se busca a mano con esos dos comandos y se apaga con `autoactualizar` en la edición Lain o con `"auto_update": false` en `config.json`.
 
 ## Sesión y cookies
 
@@ -94,7 +97,7 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 - **Mis descargas**: lo que terminó y sigue en la galería, y lo que falló, con el motivo y un botón para reintentar.
 - El icono, la entrada del menú de compartir, el widget y la pantalla de carga siguen la edición elegida. El icono cambia al salir de la aplicación.
 - El contenido que exige una cuenta, o YouTube cuando rechaza la red, puede necesitar que inicies sesión en Ajustes o importes un `cookies.txt`. La sesión se guarda solo en el celular.
-- Si un sitio deja de funcionar, usa «Actualizar motor» en Ajustes.
+- Si un sitio deja de funcionar, usa «Buscar actualizaciones» en Ajustes.
 - **Consumo**: los personajes descansan 11 segundos después del último toque y, al salir, la aplicación se cierra sola si no tiene nada pendiente. Así no usa memoria ni batería en segundo plano.
 
 ![Widgets grande y pequeño de cada edición](docs/widgets.jpg)

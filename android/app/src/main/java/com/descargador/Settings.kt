@@ -60,6 +60,7 @@ object Settings {
     var engine by Saved("engine", "") // versions of yt-dlp and gallery-dl, "2026.12.12-1.32.23", known since the first use
     var autoUpdate by Saved("auto_update", true)
     var looked by Saved("looked", 0) // hour of the last search for updates
+    var latest by Saved("latest", "") // last version of the app that the repository had
     var shareLimit by Saved("limit", 1080) // shorter side of the video; 0 for the best one
     var videoFormat by Saved("video", "mp4")
     var audioQuality by Saved("audio", "0")

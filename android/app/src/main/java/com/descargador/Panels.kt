@@ -153,19 +153,24 @@ fun SettingsPanel() = Drawer("Ajustes") {
         Spacer(Modifier.height(16.u))
         Section("Versión")
         Label(
-            update.ifEmpty { "App ${BuildConfig.VERSION_NAME}${if (Settings.engine.isEmpty()) "" else " · motor ${Settings.engine.substringBefore('-')}"}. Actualiza el motor si un sitio deja de funcionar." },
+            update.ifEmpty { "Yoink ${BuildConfig.VERSION_NAME}${if (Settings.engine.isEmpty()) "" else " · motor ${Settings.engine.substringBefore('-')}"}. Busca actualizaciones si un sitio deja de funcionar." },
             Modifier.padding(vertical = 6.u), 14, edition.muted, lines = 3,
         )
-        OptionRow("Autoactualizar", "el motor", Settings.autoUpdate) { Settings.autoUpdate = !Settings.autoUpdate }
+        OptionRow("Autoactualizar", "el motor, y aviso de versión nueva", Settings.autoUpdate) { Settings.autoUpdate = !Settings.autoUpdate }
         Spacer(Modifier.height(6.u))
+        val news = Updates.news
+        if (news.isNotEmpty()) {
+            PlateButton("Novedades de la $news", Modifier.fillMaxWidth().height(46.u), main = true) { Updates.open(context) }
+            Spacer(Modifier.height(10.u))
+        }
         Row(Modifier.fillMaxWidth().height(46.u), Arrangement.spacedBy(10.u)) {
-            PlateButton(if (restart) "Reiniciar la app" else "Actualizar motor", Modifier.weight(1f).fillMaxHeight(), main = restart) {
+            PlateButton(if (restart) "Reiniciar la app" else "Buscar actualizaciones", Modifier.weight(1f).fillMaxHeight(), main = restart) {
                 if (restart) {
                     if (Downloads.active.isEmpty()) restart(context) else context.toast("Espera a que terminen las descargas.")
                 } else scope.launch {
                     update = "Buscando…"
                     val (message, changed) = withContext(Dispatchers.IO) {
-                        runCatching { Engine.update() }.getOrElse { (it.message ?: "No se pudo actualizar.") to false }
+                        runCatching { Updates.look() }.getOrElse { (it.message ?: "No se pudo actualizar.") to false }
                     }
                     update = message
                     restart = changed

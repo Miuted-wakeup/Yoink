@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.max
+import kotlin.concurrent.thread
 
 enum class Tone(val colour: Color) {
     TEXT(Color(0xFFEEE8D5)), TITLE(Color(0xFF3CDCC8)), QUIET(Color(0xFF468C96)), MUTED(Color(0xFF6FB3BB)),
@@ -134,6 +135,7 @@ object Console {
             name == "cancelar" -> cancel()
             name == "ajustes" -> Overlays.current = Overlay.SETTINGS
             name == "carpeta" || name == "abrir" -> Overlays.current = Overlay.DOWNLOADS
+            name == "actualizar" -> update(context)
             name == "ayuda" -> help()
             name == "limpiar" || name == "clear" || name == "cls" -> lines.clear()
             name == "tema" -> theme(words.getOrNull(1).orEmpty())
@@ -148,9 +150,15 @@ object Console {
         for ((usage, meaning) in listOf(
             "pegar" to "opciones del link copiado", "1 3" to "baja las opciones 1 y 3", "mp4 <link>" to "directo en video",
             "mp3 <link>" to "directo en audio", "gif <link>" to "directo como GIF", "imagen <link>" to "imagen o miniatura",
-            "carpeta" to "lo que ya bajaste", "ajustes" to "formato, calidad y sesión",
+            "carpeta" to "lo que ya bajaste", "ajustes" to "formato, calidad y sesión", "actualizar" to "motor y versión nuevos",
             "tema <nombre>" to EDITIONS.joinToString(" ") { it.key }, "limpiar" to "vacía la pantalla", "cancelar" to "detiene las descargas",
         )) print(usage.padEnd(15) to Tone.COMMAND, meaning to Tone.TEXT)
+    }
+
+    private fun update(context: Context) {
+        if (Updates.news.isNotEmpty()) return Updates.open(context)
+        say("Buscando…", Tone.MUTED)
+        thread { say(runCatching { Updates.look().first }.getOrElse { it.message ?: "No se pudo actualizar." }) }
     }
 
     private fun paste(context: Context) {

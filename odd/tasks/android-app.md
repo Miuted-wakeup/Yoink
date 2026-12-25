@@ -116,7 +116,7 @@ Committed on `main` at the user's request, one commit per area.
 | Before | 100 to 124 | 78 to 80 | 83 | 58 | 56 | 54 |
 | After | 58 | 55 | 53 | 52 | 50 | 49 |
 
-- A21, release package: Riyo from 113 to 87 MB in total and Rias from 139-160 to about 91; opening 214 and 216 ms (median of ten cold starts); 24 and 25 % of a core while it moves, 0 at rest. Same look: in the area of the buttons fewer than 1,000 of 1.9 million pixels change by more than 8 of 255, always in the smoothing of an edge. Settings, question panel and progress bar were looked at one by one. A build of this code is installed on the phone of the user.
+- A21, release package: Riyo from 113 to 87 MB in total and Rias from 139-160 to about 91; opening 214 and 216 ms (median of ten cold starts; 225 with the updates of `updates.md`, less than what the measure varies); 24 and 25 % of a core while it moves, 0 at rest. Same look: in the area of the buttons fewer than 1,000 of 1.9 million pixels change by more than 8 of 255, always in the smoothing of an edge. Settings, question panel and progress bar were looked at one by one. A build of this code is installed on the phone of the user.
 
 ## Next step
-Publish A21 with 1.6 when the user says. Confirm on the phone: A12b, the widget in the launcher and the rest of A7.
+Publish A21 with 1.6 when the user says (see `updates.md`). Confirm on the phone: A12b, the widget in the launcher and the rest of A7.
