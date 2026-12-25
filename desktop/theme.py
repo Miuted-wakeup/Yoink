@@ -129,6 +129,20 @@ def reveal(root: tk.Tk) -> None:
     _set_window(root, 13, 0)
 
 
+class _Flash(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint), ("window", ctypes.c_void_p), ("flags", ctypes.c_uint),
+                ("count", ctypes.c_uint), ("pause", ctypes.c_uint)]
+
+
+def flash(root: tk.Tk) -> None:
+    """Light its button on the taskbar until the user comes back; nothing if it is in front."""
+    user32 = ctypes.windll.user32
+    window = user32.GetParent(root.winfo_id())
+    if user32.GetForegroundWindow() != window:
+        call = _Flash(ctypes.sizeof(_Flash), window, 0x2 | 0xC, 3, 0)  # the taskbar, until it is seen
+        user32.FlashWindowEx(ctypes.byref(call))
+
+
 # --- Sprites ----------------------------------------------------------------
 
 # Frames of the portraits; file, frames and enlargement of the full-body sprites.

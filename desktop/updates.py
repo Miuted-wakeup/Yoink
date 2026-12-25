@@ -1,4 +1,4 @@
-"""Updates of the Windows program: the extractors change by themselves, and the console says when
+"""Updates of the Windows program: the extractors change by themselves, and the window says when
 there is a new version of Yoink.
 
 Once a day, with the window already open, `ytdl.exe --update` does all of it and ends. The window

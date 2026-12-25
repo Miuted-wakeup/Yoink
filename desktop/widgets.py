@@ -269,6 +269,7 @@ class Control:
         self.box: Box = (0, 0, 0, 0)
         self.tag = f"control{id(self)}"
         self._photos: dict[Any, ImageTk.PhotoImage] = {}
+        self._menu: tk.Menu | None = None
         stage.controls.append(self)
         stage.parts.append(self)
         stage.tag_bind(self.tag, "<Button-1>", self._on_click)
@@ -315,6 +316,23 @@ class Control:
 
     def activate(self) -> None:
         raise NotImplementedError
+
+    def open_menu(self, fill: Callable[[tk.Menu], None]) -> None:
+        """Menu under the control, with the colours of the edition; `fill` adds its entries."""
+        theme = self.stage.theme
+        if self._menu:
+            self._menu.destroy()
+        self._menu = menu = tk.Menu(
+            self.stage, tearoff=0, bg=theme.sheet, fg=theme.text, bd=0,
+            activebackground=theme.accent, activeforeground=theme.on_accent,
+            selectcolor=theme.accent, font=self.stage.fonts["body"])
+        fill(menu)
+        x = self.stage.winfo_rootx() + self.box[0]
+        y = self.stage.winfo_rooty() + self.box[3]
+        try:
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
 
 
 class Button(Control):
@@ -376,7 +394,6 @@ class Choice(Button):
                  command: Callable[[], None]) -> None:
         super().__init__(stage, "", command)
         self.variable, self.values = variable, list(values)
-        self._menu: tk.Menu | None = None
         variable.trace_add("write", lambda *_args: self.draw())
 
     def paint_text(self, ink: str) -> None:
@@ -388,22 +405,12 @@ class Choice(Button):
                                   fill=ink, tags=self.tag)
 
     def activate(self) -> None:
-        theme = self.stage.theme
-        if self._menu:
-            self._menu.destroy()
-        self._menu = menu = tk.Menu(
-            self.stage, tearoff=0, bg=theme.sheet, fg=theme.text, bd=0,
-            activebackground=theme.accent, activeforeground=theme.on_accent,
-            selectcolor=theme.accent, font=self.stage.fonts["body"])
-        for value in self.values:
-            menu.add_radiobutton(label=value, value=value, variable=self.variable,
-                                 command=self.command)
-        x = self.stage.winfo_rootx() + self.box[0]
-        y = self.stage.winfo_rooty() + self.box[3]
-        try:
-            menu.tk_popup(x, y)
-        finally:
-            menu.grab_release()
+        def fill(menu: tk.Menu) -> None:
+            for value in self.values:
+                menu.add_radiobutton(label=value, value=value, variable=self.variable,
+                                     command=self.command)
+
+        self.open_menu(fill)
 
 
 class Toggle(Control):
@@ -432,6 +439,60 @@ class Toggle(Control):
 
     def activate(self) -> None:
         self.variable.set(not self.variable.get())
+        self.command()
+
+
+class Link(Control):
+    """Text, sign or both that answer to a click without looking like a button; `lit` stands out."""
+
+    SIGN = 18
+
+    def __init__(self, stage: Stage, text: str, command: Callable[[], None], sign: str = "",
+                 lit: bool = False) -> None:
+        super().__init__(stage)
+        self.text, self.command, self.sign, self.lit = text, command, sign, lit
+        self._item = 0
+
+    @property
+    def _font(self) -> str:
+        return "strong" if self.lit else "body"
+
+    @property
+    def width(self) -> int:
+        text = self.stage.fonts[self._font].measure(self.text) if self.text else 0
+        return text + (self.SIGN + (6 if text else 0) if self.sign else 0)
+
+    def _colour(self) -> str:
+        theme = self.stage.theme
+        return theme.text if self.hovered else theme.link if self.lit else theme.muted
+
+    def _picture(self) -> ImageTk.PhotoImage:
+        colour = self._colour()
+        if colour not in self._photos:
+            self._photos[colour] = ImageTk.PhotoImage(art.glyph(self.sign, self.SIGN, colour))
+        return self._photos[colour]
+
+    def put(self, x: int, middle: int, end: bool = False) -> int:
+        """Place it from `x`, or up to `x` if it is the end; returns where the other side is."""
+        x0 = x - self.width if end else x
+        self.place((x0, middle - 12, x0 + self.width, middle + 12))
+        return x0 if end else x0 + self.width
+
+    def paint(self) -> None:
+        x0, y0, _x1, y1 = self.box
+        self.stage.create_rectangle(*self.box, fill="", outline="", tags=self.tag)
+        if self.sign:
+            self._sign = self.stage.create_image(x0, (y0 + y1 - self.SIGN) // 2, anchor="nw",
+                                                 image=self._picture(), tags=self.tag)
+        self._item = self.stage.write(x0 + (self.SIGN + 6 if self.sign else 0), (y0 + y1) // 2 - 1,
+                                      self.text, self._font, self._colour(), tags=self.tag)
+
+    def refresh(self) -> None:
+        self.stage.itemconfigure(self._item, fill=self._colour())
+        if self.sign:
+            self.stage.itemconfigure(self._sign, image=self._picture())
+
+    def activate(self) -> None:
         self.command()
 
 
@@ -597,13 +658,16 @@ class Waiting:
 class OptionList:
     """Download options grouped by link; a filled mark means it will be downloaded."""
 
-    ROW = 26
+    ROW = 32
 
     def __init__(self, stage: Stage, on_select: Callable[[], None]) -> None:
         self.stage, self.on_select = stage, on_select
         self.box: Box = (0, 0, 0, 0)
         self._rows: dict[str, dict[str, Any]] = {}
         self._chosen: set[str] = set()
+        self.group: Any = None  # only the options of this type; None for all
+        self.headings = True  # the name of each link over its options
+        self._floor = 0
         self._serial = 0
         self._offset = 0
         self._current: str | None = None
@@ -625,11 +689,11 @@ class OptionList:
     # --- Content ---
 
     def insert(self, parent: str, text: str, detail: str = "", kind: str = "choice",
-               recommended: bool = False) -> str:
+               group: Any = None) -> str:
         self._serial += 1
         iid = f"row{self._serial}"
         self._rows[iid] = {"parent": parent, "text": text, "detail": detail, "kind": kind,
-                           "recommended": recommended}
+                           "group": group}
         self.refresh()
         return iid
 
@@ -671,13 +735,23 @@ class OptionList:
     def _capacity(self) -> int:
         return max(1, (self.box[3] - self.box[1]) // self.ROW)
 
+    def _seen(self) -> list[str]:
+        """Rows of the type in sight."""
+        return [iid for iid, row in self._rows.items()
+                if (self.headings if row["kind"] == "link" else
+                    row["kind"] == "failed" or self.group in (None, row["group"]))]
+
+    def prepare(self, box: Box) -> int:
+        """Get the character ready while the background can be read; returns where it stands."""
+        x0, y0, x1, y1 = box
+        size = max(110, min(176, y1 - y0 - 84))
+        self._middle, self._floor = (x0 + x1) // 2, (y0 + y1) // 2 + size // 2 - 24
+        self._waiting.place(self._middle, self._floor, size)
+        self.stage.movers.append(self._waiting)
+        return self._floor
+
     def place(self, box: Box) -> None:
         self.box = box
-        x0, y0, x1, y1 = box
-        size = max(110, min(176, y1 - y0 - 54))
-        self._floor = (y0 + y1) // 2 + size // 2 - 20
-        self._waiting.place((x0 + x1) // 2, self._floor, size)
-        self.stage.movers.append(self._waiting)
         self.draw()
 
     def refresh(self) -> None:
@@ -692,14 +766,13 @@ class OptionList:
         stage.delete("list")
         x0, y0, x1, y1 = self.box
         if x1 <= x0:
+            self._waiting.hide()
             return
         self._photos = []
-        self._offset = max(0, min(self._offset, len(self._rows) - self._capacity))
+        rows = self._seen()
+        self._offset = max(0, min(self._offset, len(rows) - self._capacity))
         if not self._rows:
             self._waiting.show()
-            stage.write((x0 + x1) // 2, self._floor + 24,
-                        "Pega un link: aquí salen sus opciones de descarga", "body", theme.muted,
-                        "center", "list")
             return
         self._waiting.hide()
 
@@ -707,8 +780,8 @@ class OptionList:
                                        if name == "failed" else None))
                  for name in ("on", "off", "failed")}
         bar = None
-        shown = list(self._rows.items())[self._offset : self._offset + self._capacity]
-        for index, (iid, row) in enumerate(shown):
+        for index, iid in enumerate(rows[self._offset : self._offset + self._capacity]):
+            row = self._rows[iid]
             top = y0 + index * self.ROW
             middle = top + self.ROW // 2
             heading, failed = row["kind"] != "choice", row["kind"] == "failed"
@@ -733,11 +806,10 @@ class OptionList:
             stage.write(x1 - 28, middle - 1, detail, "body",
                         theme.text if chosen else theme.muted, "e", "list")
 
-        if len(self._rows) > self._capacity:
+        if len(rows) > self._capacity:
             top, bottom = y0 + 4, y1 - 4
-            length = max(24, (bottom - top) * self._capacity // len(self._rows))
-            start = top + (bottom - top - length) * self._offset // (
-                len(self._rows) - self._capacity)
+            length = max(24, (bottom - top) * self._capacity // len(rows))
+            start = top + (bottom - top - length) * self._offset // (len(rows) - self._capacity)
             stage.create_line(x1 - 5, top, x1 - 5, bottom, fill=theme.line, width=2, tags="list")
             stage.create_line(x1 - 5, start, x1 - 5, start + length, fill=theme.accent, width=6,
                               tags="list")
@@ -756,14 +828,15 @@ class OptionList:
         if not self._inside(event):
             return
         self.stage.focus_set()
-        if event.x > self.box[2] - 17 and len(self._rows) > self._capacity:
+        rows = self._seen()
+        if event.x > self.box[2] - 17 and len(rows) > self._capacity:
             self._dragging = True
             self._on_drag(event)
             return
         index = (event.y - self.box[1]) // self.ROW + self._offset
-        if not self._offset <= index < min(len(self._rows), self._offset + self._capacity):
+        if not self._offset <= index < min(len(rows), self._offset + self._capacity):
             return
-        iid = list(self._rows)[index]
+        iid = rows[index]
         if self._rows[iid]["kind"] == "choice":
             several = bool(event.state & 0x0004) or event.x < self.box[0] + 34
             self.select(iid, only=not several, toggle=several)
@@ -772,7 +845,7 @@ class OptionList:
         if self._dragging:
             top = self.box[1]
             position = (event.y - top) / max(1, self.box[3] - top)
-            self._offset = round(position * len(self._rows) - self._capacity / 2)
+            self._offset = round(position * len(self._seen()) - self._capacity / 2)
             self.refresh()
 
     def _on_wheel(self, event: Any) -> None:
@@ -781,16 +854,123 @@ class OptionList:
             self.refresh()
 
     def _step(self, step: int) -> None:
-        choices = [iid for iid, row in self._rows.items() if row["kind"] == "choice"]
-        if not choices:
+        rows = self._seen()
+        choices = [iid for iid in rows if self._rows[iid]["kind"] == "choice"]
+        if not choices or self.box[2] <= self.box[0]:
             return
         if self._current in choices:
             index = max(0, min(len(choices) - 1, choices.index(self._current) + step))
         else:
             index = 0
-        row = list(self._rows).index(choices[index])
+        row = rows.index(choices[index])
         self._offset = max(row - self._capacity + 1, min(self._offset, row))
         self.select(choices[index], only=True)
+
+
+class FileList:
+    """What was downloaded: a click opens a file, and at its end are its folder and its removal."""
+
+    ROW = 50
+
+    def __init__(self, stage: Stage, entries: Callable[[], list[dict[str, Any]]],
+                 act: Callable[[str, dict[str, Any]], None]) -> None:
+        self.stage, self.entries, self.act = stage, entries, act
+        self.box: Box = (0, 0, 0, 0)
+        self._offset, self._over = 0, (-1, "")
+        self._photos: list[ImageTk.PhotoImage] = []
+        stage.bind("<Button-1>", self._on_click, add="+")
+        stage.bind("<Motion>", self._on_motion, add="+")
+        stage.bind("<MouseWheel>", self._on_wheel, add="+")
+        stage.parts.append(self)
+
+    def release(self) -> None:
+        self.box, self._photos = (0, 0, 0, 0), []
+
+    @property
+    def _capacity(self) -> int:
+        return max(1, (self.box[3] - self.box[1]) // self.ROW)
+
+    def place(self, box: Box) -> None:
+        self.box, self._over = box, (-1, "")
+        self._shown = self.entries() if box[2] > box[0] else []
+        self.draw()
+
+    def draw(self) -> None:
+        stage, theme = self.stage, self.stage.theme
+        stage.delete("files")
+        self._photos = []
+        x0, y0, x1, y1 = self.box
+        if x1 <= x0:
+            return
+        if not self._shown:
+            stage.write((x0 + x1) // 2, (y0 + y1) // 2, "Aquí sale lo que vayas bajando.", "body",
+                        theme.muted, "center", "files")
+            return
+        self._offset = max(0, min(self._offset, len(self._shown) - self._capacity))
+        for index, entry in enumerate(self._shown[self._offset : self._offset + self._capacity]):
+            top = y0 + index * self.ROW
+            failed, over = bool(entry.get("error")), self._over[0] == index
+            if over:
+                self._image(art.plate(theme.key, x1 - x0 - 14, self.ROW - 4,
+                                      look.mix(theme.sheet, theme.text, 0.07)), x0, top + 1)
+            colour = theme.error if failed else theme.link
+            self._image(art.glyph("failed" if failed else entry.get("sign", "video"), 22, colour),
+                        x0 + 12, top + (self.ROW - 24) // 2)
+            room = x1 - x0 - 150
+            stage.write(x0 + 48, top + 15, stage.fit(entry["title"], "strong", room), "strong",
+                        tags="files")
+            stage.write(x0 + 48, top + 34, stage.fit(entry["detail"], "small", room), "small",
+                        colour if failed else theme.muted, tags="files")
+            for place, sign, name in self._signs(entry):
+                lit = over and self._over[1] == name
+                self._image(art.glyph(sign, 18, theme.text if lit else theme.muted), place,
+                            top + (self.ROW - 20) // 2)
+        if len(self._shown) > self._capacity:
+            length = max(24, (y1 - y0) * self._capacity // len(self._shown))
+            start = y0 + (y1 - y0 - length) * self._offset // (len(self._shown) - self._capacity)
+            stage.create_line(x1 - 5, start, x1 - 5, start + length, fill=theme.accent, width=6,
+                              tags="files")
+
+    def _signs(self, entry: dict[str, Any]) -> list[tuple[int, str, str]]:
+        end = self.box[2] - 46
+        return [(end, "close", "remove")] + ([] if entry.get("error") else [(end - 36, "folder", "folder")])
+
+    def _image(self, image: Image.Image, x: int, y: int) -> None:
+        self._photos.append(ImageTk.PhotoImage(image))
+        self.stage.create_image(x, y, image=self._photos[-1], anchor="nw", tags="files")
+
+    def _at(self, event: Any) -> tuple[int, str]:
+        """Row under the pointer and what a click would do there."""
+        x0, y0, x1, y1 = self.box
+        index = (event.y - y0) // self.ROW if x0 <= event.x < x1 - 14 and y0 <= event.y < y1 else -1
+        if not 0 <= index < min(self._capacity, len(self._shown) - self._offset):
+            return -1, ""
+        entry = self._shown[self._offset + index]
+        for place, _sign, name in self._signs(entry):
+            if place - 8 <= event.x < place + 28:
+                return index, name
+        return index, "again" if entry.get("error") else "open"
+
+    def _on_motion(self, event: Any) -> None:
+        if self.box[2] <= self.box[0]:
+            return
+        over = self._at(event)
+        if over != self._over:
+            self._over = over
+            self.stage.configure(cursor="hand2" if over[1] else "")
+            self.draw()
+
+    def _on_click(self, event: Any) -> None:
+        if self.box[2] <= self.box[0]:
+            return
+        index, name = self._at(event)
+        if name:
+            self.act(name, self._shown[self._offset + index])
+
+    def _on_wheel(self, event: Any) -> None:
+        if self.box[0] <= event.x < self.box[2] and self.box[1] <= event.y < self.box[3]:
+            self._offset += -2 if event.delta > 0 else 2
+            self.draw()
 
 
 class ProgressTrack:
@@ -801,8 +981,10 @@ class ProgressTrack:
     BLOCK = 0.24  # part of the bar taken by the moving block
     PACE = 1
 
-    def __init__(self, stage: Stage) -> None:
+    def __init__(self, stage: Stage, figures: bool = True) -> None:
         self.stage = stage
+        self.room = self.PERCENT if figures else 0  # for the percentage, after the bar
+        self.tag = f"track{id(self)}"
         self.box: Box = (0, 0, 0, 0)
         self.value = 0.0
         self.indeterminate = False
@@ -827,26 +1009,32 @@ class ProgressTrack:
 
     def place(self, box: Box) -> None:
         self.box = box
+        self.stage.delete(self.tag)
         x0, _y0, x1, y1 = box
+        if x1 <= x0:
+            return
         theme = self.stage.theme
-        self._length = x1 - x0 - self.PERCENT
+        self._length = x1 - x0 - self.room
         track = art.plate(theme.key, self._length, self.HEIGHT, theme.field, theme.line)
-        self._full = self.stage.photo(
+        self._full = ImageTk.PhotoImage(
             art.plate(theme.key, self._length, self.HEIGHT, theme.accent,
                       art.INK if theme.key in ("rebecca", "maka") else None))
-        self.stage.create_image(x0, y1 - self.HEIGHT, image=self.stage.photo(track), anchor="nw")
+        self._track = ImageTk.PhotoImage(track)
+        self.stage.create_image(x0, y1 - self.HEIGHT, image=self._track, anchor="nw", tags=self.tag)
         self._part = tk.PhotoImage(master=self.stage)  # the filled part
-        self._fill = self.stage.create_image(x0, y1 - self.HEIGHT, anchor="nw", image=self._part)
+        self._fill = self.stage.create_image(x0, y1 - self.HEIGHT, anchor="nw", image=self._part,
+                                             tags=self.tag)
         self._percent = self.stage.write(x1, y1 - self.HEIGHT // 2 - 2, "", "action",
-                                         theme.link, "e")
+                                         theme.link, "e", self.tag)
         self._shown = None
-        self.stage.movers.append(self)
+        if self not in self.stage.movers:
+            self.stage.movers.append(self)
         self._update()
 
     def _update(self) -> None:
         if self.box[2] <= self.box[0]:
             return
-        text = "···" if self.indeterminate else f"{self.value:.0f} %"
+        text = "" if not self.room else "···" if self.indeterminate else f"{self.value:.0f} %"
         self.stage.itemconfigure(self._percent, text=text)
         if self.indeterminate:
             block = round(self._length * self.BLOCK)
@@ -903,16 +1091,20 @@ class StatusLine:
     def place(self, box: Box) -> None:
         stage, theme = self.stage, self.stage.theme
         self.box = box
-        x0, y0, _x1, y1 = box
+        stage.delete("status")
+        x0, y0, x1, y1 = box
+        if x1 <= x0:
+            return
         middle = (y0 + y1) // 2
         self._marks = {
-            name: stage.photo(mark(theme, self.MARK, name != "calm", colour))
+            name: ImageTk.PhotoImage(mark(theme, self.MARK, name != "calm", colour))
             for name, colour in (("calm", None), ("busy", None), ("happy", "#35b56a"),
                                  ("worried", "#e0413f"))
         }
-        self._light = stage.create_image(x0, middle - self.MARK // 2 - 1, anchor="nw")
-        self._label = stage.write(x0 + self.MARK + 9, middle - 1, "", "strong")
-        stage.movers.append(self)
+        self._light = stage.create_image(x0, middle - self.MARK // 2 - 1, anchor="nw", tags="status")
+        self._label = stage.write(x0 + self.MARK + 9, middle - 1, "", "strong", tags="status")
+        if self not in stage.movers:
+            stage.movers.append(self)
         self._show()
 
     def _show(self) -> None:

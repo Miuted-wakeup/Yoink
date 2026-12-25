@@ -7,12 +7,15 @@ it after a while without use, which gives all that memory back.
 
 from __future__ import annotations
 
+import itertools
 import os
 import pickle
+import queue
 import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,15 +42,22 @@ def tool() -> tuple[list[str], Path | None]:
 
 
 class Engine:
-    """Starts the process when it is needed and asks it for one job at a time."""
+    """Starts the process when it is needed and gives it jobs, several at a time if it is asked to."""
 
     def __init__(self) -> None:
         self._process: subprocess.Popen[bytes] | None = None
         self._gate = threading.Lock()
+        self._numbers = itertools.count(1)
+        # What the engine says of each job, and the process that has it.
+        self._inboxes: dict[int, tuple[Any, queue.SimpleQueue[tuple[Any, ...]]]] = {}
 
     @property
     def running(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    @property
+    def busy(self) -> bool:
+        return bool(self._inboxes)
 
     def start(self) -> subprocess.Popen[bytes]:
         with self._gate:
@@ -59,10 +69,11 @@ class Engine:
                     # Its console is hidden and ffmpeg and the others share it; without one, each
                     # of them would open a window.
                     creationflags=subprocess.CREATE_NO_WINDOW)
+                threading.Thread(target=self._listen, args=(self._process,), daemon=True).start()
             return self._process
 
     def close(self) -> None:
-        """Let it end: a download in progress is cancelled and removes its temporary files."""
+        """Let it end: the downloads in progress are cancelled and remove their temporary files."""
         process, self._process = self._process, None
         if process and process.stdin:
             try:
@@ -70,22 +81,30 @@ class Engine:
             except OSError:
                 pass  # it had already ended
 
-    def cancel(self) -> None:
-        """Cancel the download in progress."""
-        if self._process:
+    def job(self) -> int:
+        """Number of a job, which is what `cancel` needs."""
+        return next(self._numbers)
+
+    def cancel(self, job: int) -> None:
+        process = self._inboxes.get(job, (None,))[0]
+        if process:
             try:
-                self._send(self._process, "cancel")
+                self._send(process, job, "cancel")
             except OSError:
                 pass
 
-    def analyze(self, url: str, cookies: Any, allow_playlist: bool,
+    def analyze(self, job: int, url: str, cookies: Any, allow_playlist: bool,
                 log_cb: Callable[[str, str], None]) -> Any:
-        return self._ask({"log": log_cb}, "analyze", url, cookies, allow_playlist)
+        return self._ask(job, {"log": log_cb}, "analyze", url, cookies, allow_playlist)
 
-    def download(self, analysis: Any, choice: Any, output_dir: Path, options: Any,
+    def picture(self, url: str, headers: dict[str, str]) -> bytes:
+        """A small picture of a link, or nothing if it cannot be read."""
+        return self._ask(self.job(), {}, "picture", url, headers)
+
+    def download(self, job: int, analysis: Any, choice: Any, output_dir: Path, options: Any,
                  progress_cb: Callable[[dict[str, Any]], None],
                  log_cb: Callable[[str, str], None]) -> Any:
-        return self._ask({"log": log_cb, "progress": progress_cb},
+        return self._ask(job, {"log": log_cb, "progress": progress_cb},
                          "download", analysis, choice, output_dir.absolute(), options)
 
     def _send(self, process: subprocess.Popen[bytes], *message: Any) -> None:
@@ -93,20 +112,39 @@ class Engine:
             pickle.dump(message, process.stdin, pickle.HIGHEST_PROTOCOL)  # type: ignore[arg-type]
             process.stdin.flush()  # type: ignore[union-attr]
 
-    def _ask(self, hooks: dict[str, Callable[..., None]], *message: Any) -> Any:
+    def _listen(self, process: subprocess.Popen[bytes]) -> None:
+        """Give each message to its job, until the engine ends."""
+        try:
+            while True:
+                job, *message = pickle.load(process.stdout)  # type: ignore[arg-type]
+                if job in self._inboxes:
+                    self._inboxes[job][1].put(tuple(message))
+        except (EOFError, OSError, ValueError, pickle.UnpicklingError):
+            pass
+        for owner, inbox in list(self._inboxes.values()):
+            if owner is process:
+                inbox.put(("closed",))
+
+    def _ask(self, job: int, hooks: dict[str, Callable[..., None]], *message: Any) -> Any:
         """Send a job and wait for its end; its messages go to `hooks` meanwhile."""
         try:
-            process = self.start()
-            self._send(process, *message)
+            process, inbox = self.start(), queue.SimpleQueue()
+            self._inboxes[job] = process, inbox
+            self._send(process, job, *message)
             while True:
-                kind, *values = pickle.load(process.stdout)  # type: ignore[arg-type]
+                kind, *values = inbox.get()
                 if kind == "done":
                     return values[0]
                 if kind == "failed":
                     raise EngineError(values[0])
-                hooks[kind](*values)
-        except (EOFError, OSError, ValueError, pickle.UnpicklingError) as exc:
+                if kind == "closed":
+                    raise EOFError
+                if kind in hooks:
+                    hooks[kind](*values)
+        except (EOFError, OSError, ValueError) as exc:
             raise EngineError("El motor de descargas se cerró. Vuelve a intentarlo.") from exc
+        finally:
+            self._inboxes.pop(job, None)
 
 
 # --- In the process of the engine -------------------------------------------
@@ -156,6 +194,7 @@ def _complete(analysis: Any, choice: Any, options: Any, log: Callable[[str, str]
 
 def _work(name: str, values: list[Any], cancel: threading.Event, send: Callable[..., None]) -> None:
     from engine.media import AnalysisError, clean_message
+    from engine.sources import fetch_cover
     from engine.universal import analyze_url, download_choice
 
     def log(level: str, message: str) -> None:
@@ -176,6 +215,8 @@ def _work(name: str, values: list[Any], cancel: threading.Event, send: Callable[
             url, cookies, allow_playlist = values
             result = _lighten(analyze_url(url, cookies=cookies, allow_playlist=allow_playlist,
                                           log_cb=log, cancel_event=cancel))
+        elif name == "picture":
+            result = fetch_cover(*values)
         else:
             analysis, choice, output_dir, options = values
             analysis, choice = _complete(analysis, choice, options, log, cancel)
@@ -213,21 +254,27 @@ def serve() -> None:
 
     updates.use_newest(load)  # before the first job arrives
 
-    job, cancel = None, threading.Event()
+    jobs: dict[int, tuple[threading.Thread, threading.Event]] = {}
     while True:
         try:
-            name, *values = pickle.load(source)
+            job, name, *values = pickle.load(source)
         except (EOFError, OSError, pickle.UnpicklingError):
             break
         if name == "cancel":
-            cancel.set()
-        else:
-            if name == "analyze" and len(_sessions) > 200:
-                _sessions.clear()
-            cancel = threading.Event()
-            job = threading.Thread(target=_work, args=(name, values, cancel, send), daemon=True)
-            job.start()
-    cancel.set()
-    if job:
-        job.join(CLOSE_WAIT)
+            if job in jobs:
+                jobs[job][1].set()
+            continue
+        jobs = {number: one for number, one in jobs.items() if one[0].is_alive()}
+        if name == "analyze" and len(_sessions) > 200 and not jobs:
+            _sessions.clear()
+        cancel = threading.Event()
+        thread = threading.Thread(
+            target=_work, args=(name, values, cancel, partial(send, job)), daemon=True)
+        jobs[job] = thread, cancel
+        thread.start()
+    for _thread, cancel in jobs.values():
+        cancel.set()
+    limit = time.monotonic() + CLOSE_WAIT
+    for thread, _cancel in jobs.values():
+        thread.join(max(0.0, limit - time.monotonic()))
     os._exit(0)

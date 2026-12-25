@@ -11,8 +11,8 @@ HERE = Path(SPECPATH)
 UNUSED = ["av", "ctranslate2", "faster_whisper", "huggingface_hub", "matplotlib", "numpy",
           "onnxruntime", "rich", "scipy", "sympy", "tokenizers", "torch", "typer"]
 EXTRACTORS = ["engine.core", "engine.sources", "engine.universal", "engine.updates", "gallery_dl", "yt_dlp"]
-# Picture formats that no file of the window has, and compression that it never uses.
-WINDOW_UNUSED = ["PIL._avif", "PIL._imagingcms", "PIL._webp", "bz2", "lzma"]
+# Picture formats that nothing in the window has, and compression that it never uses.
+WINDOW_UNUSED = ["PIL._avif", "PIL._imagingcms", "bz2", "lzma"]
 # Python modules that nothing uses today and that a newer yt-dlp or gallery-dl could ask for.
 SPARE = ["colorsys", "configparser", "difflib", "graphlib", "imghdr", "mailbox", "plistlib",
          "sched", "uu", "wave", "zoneinfo"]

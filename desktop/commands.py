@@ -307,7 +307,7 @@ class ConsoleCommands:
         value = self._option("formato", args, tuple(VIDEO_FORMATS))
         if value:
             self.app.format_var.set(value)
-            self.app._on_container_selected()
+            self.app._persist_settings()
             self._say("formato", value)
 
     def _quality(self, args: list[str]) -> None:

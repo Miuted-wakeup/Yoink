@@ -213,6 +213,54 @@ def highlight(theme: Any, width: int, height: int) -> Image.Image:
     return band
 
 
+def glyph(kind: str, size: int, colour: str) -> Image.Image:
+    """Small signs of the links and of the list of files, drawn on a grid of 24."""
+    pen = Pen(size, size)
+    n, c = size / 24, size / 2
+
+    def at(*points: float) -> list[Point]:
+        return [(c + x * n, c + y * n) for x, y in zip(points[::2], points[1::2])]
+
+    if kind == "gear":
+        for step in range(8):
+            turn = step * math.pi / 4
+            x, y = math.cos(turn), math.sin(turn)
+            pen.line(at(x * 5.5, y * 5.5, x * 9.6, y * 9.6), colour, 3.8 * n)
+        ring = [(math.cos(a / 24 * math.pi) * 5.4, math.sin(a / 24 * math.pi) * 5.4) for a in range(49)]
+        pen.line(at(*(value for point in ring for value in point)), colour, 3.6 * n)
+    elif kind == "folder":
+        pen.line(at(-9, 7, -9, -7, -3, -7, -.5, -4.4, 9, -4.4, 9, 7, -9, 7, -9, 5), colour, 2 * n)
+    elif kind == "close":
+        for y in (1, -1):
+            pen.line(at(-5, -5 * y, 5, 5 * y), colour, 1.9 * n)
+    elif kind == "video":
+        pen.shape(at(-5, -7.5, 8, 0, -5, 7.5), colour)
+    elif kind == "audio":
+        pen.shape(at(-7, 3.4, -2, 2.4, -2, 7, -7, 8), colour)
+        pen.shape(at(3, 1.4, 8, .4, 8, 5, 3, 6), colour)
+        pen.line(at(-2.8, 4, -2.8, -7, 7.2, -9, 7.2, 2), colour, 1.8 * n)
+    elif kind == "image":
+        pen.line(at(-9, -7, 9, -7, 9, 7, -9, 7, -9, -8), colour, 1.8 * n)
+        pen.shape(at(-7, 5.4, -2, -1.4, 1.4, 2.6, 3.8, .2, 7.2, 5.4), colour)
+    else:  # something failed
+        pen.line(at(0, -8, 0, 2), colour, 3 * n)
+        pen.line(at(0, 6.4, 0, 8), colour, 3.2 * n)
+    return pen.image()
+
+
+def thumbnail(theme: Any, picture: Image.Image | None, size: tuple[int, int]) -> Image.Image:
+    """Picture of a link (RGBA), whole, over the colour of the fields; a sign if there is none."""
+    base = Image.new("RGB", size, theme.field)
+    if picture:
+        small = ImageOps.contain(picture, size, Image.LANCZOS)
+        base.paste(small, ((size[0] - small.width) // 2, (size[1] - small.height) // 2), small)
+    else:
+        sign = glyph("image", 34, theme.muted)
+        base.paste(sign, ((size[0] - 34) // 2, (size[1] - 34) // 2), sign)
+    ImageDraw.Draw(base).rectangle((0, 0, size[0] - 1, size[1] - 1), outline=theme.line)
+    return base
+
+
 def divider(theme: Any, width: int) -> Image.Image:
     """Line between two sections, 14 pixels high."""
     pen, w = Pen(max(40, width), 14), max(40, width)
