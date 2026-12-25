@@ -1,6 +1,6 @@
 """Download engine shared by the desktop program and the Android app."""
 
-VERSION = "1.7"  # of Yoink; the build of the Android app reads it from here
+VERSION = "1.8"  # of Yoink; the build of the Android app reads it from here
 
 
 def number(version: str) -> tuple[int, ...]:

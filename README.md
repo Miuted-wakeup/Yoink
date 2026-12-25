@@ -12,8 +12,8 @@ Usa `yt-dlp` (video y audio), `gallery-dl` (imágenes y galerías), las etiqueta
 
 En [Releases](https://github.com/Miuted-wakeup/Yoink/releases) están listos el programa y la app, con lo que cambió en cada versión.
 
-- **Windows**: baja `Yoink-1.7-windows.zip`, descomprímelo y abre `Yoink.exe`. No necesita Python, pero sí `ffmpeg`; si no lo tienes, instálalo con `winget install Gyan.FFmpeg` y vuelve a abrir el programa.
-- **Android** (10 o superior, 64 bits): baja `Yoink-1.7.apk` en el celular y ábrelo. Android pide permiso para instalar aplicaciones desde el navegador.
+- **Windows**: baja `Yoink-1.8-windows.zip`, descomprímelo y abre `Yoink.exe`. No necesita Python, pero sí `ffmpeg`; si no lo tienes, instálalo con `winget install Gyan.FFmpeg` y vuelve a abrir el programa.
+- **Android** (10 o superior, 64 bits): baja `Yoink-1.8.apk` en el celular y ábrelo. Android pide permiso para instalar aplicaciones desde el navegador.
 
 No están firmados con un certificado comercial, así que Windows y Android avisan que el autor es desconocido. En Windows se continúa con «Más información» y «Ejecutar de todas formas».
 
@@ -93,8 +93,10 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 
 - **Compartir**: en cualquier red social, toca «Compartir» y elige **Yoink**. Un panel pregunta el formato y la calidad sin salir de esa aplicación, y el archivo queda en la galería. En Ajustes puedes hacer que descargue directo.
 - **Pegar un link**: el botón grande de abajo busca el link copiado y muestra su miniatura, los tipos de archivo y las calidades. Al abrir la aplicación también están tus tres últimas descargas.
+- **Vista previa**: toca la miniatura —en la pantalla principal o en el panel al compartir— para ver el video, el GIF o la imagen, o para oír el audio, antes de descargarlo. Usa una versión ligera y no guarda nada. Si el sitio no la ofrece, queda solo la miniatura.
+- **Reproductor**: los videos y audios que bajaste se abren en la misma aplicación y se controlan deslizando el dedo (ver «Reproductor»).
 - **Widget**: copia un link, toca «Pegar link» en la pantalla de inicio y elige el formato. También muestra el progreso y abre la última descarga.
-- **Mis descargas**: lo que terminó y sigue en la galería, y lo que falló, con el motivo y un botón para reintentar.
+- **Mis descargas**: lista con miniaturas (videos, música con carátula y artista, GIF y fotos), duración, filtros (Todo, Videos, Música y Fotos) y grupos por fecha (Hoy, Esta semana y Antes). Toca una fila para abrir el archivo y usa `⋮` para compartir o quitar de la lista (no borra el archivo). En la edición **Lain**, `carpeta` muestra la lista dentro de la consola con miniaturas, filtros, `mas` (de 10 en 10), `abrir <n>`, `compartir <n>`, `buscar <texto>`, `reintentar` y `quitar`.
 - El icono, la entrada del menú de compartir, el widget y la pantalla de carga siguen la edición elegida. El icono cambia al salir de la aplicación.
 - El contenido que exige una cuenta, o YouTube cuando rechaza la red, puede necesitar que inicies sesión en Ajustes o importes un `cookies.txt`. La sesión se guarda solo en el celular.
 - Si un sitio deja de funcionar, usa «Buscar actualizaciones» en Ajustes.
@@ -103,6 +105,24 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 ![Widgets grande y pequeño de cada edición](docs/widgets.jpg)
 
 El widget se añade desde Ajustes o desde el menú de widgets de la pantalla de inicio, en tamaño grande o pequeño, y se puede estirar. Su marco lleva las texturas de la serie.
+
+### Reproductor
+
+| Gesto | Qué hace |
+|---|---|
+| Deslizar arriba o abajo en la mitad derecha | Volumen |
+| Deslizar arriba o abajo en la mitad izquierda | Brillo, solo mientras el reproductor está abierto |
+| Deslizar hacia los lados | Adelantar o retroceder |
+| Dos toques en un lado | 10 segundos; cada toque más suma otros 10 |
+| Dos toques en el centro | Pausar o seguir |
+| Mantener el dedo | Velocidad 2x |
+| Separar o juntar dos dedos | Llenar la pantalla o ver el video completo |
+
+También hay botones para todo eso, y para la velocidad (de 0.5x a 2x), repetir, pasar al anterior o al siguiente, girar la pantalla, bloquearla y dejar el video en una ventana pequeña. Los videos de más de dos minutos siguen donde los dejaste. Al salir se detiene, también el audio.
+
+Si prefieres otro reproductor, elígelo en Ajustes, en «Ver videos y audios».
+
+### Generar el APK
 
 Para generar `dist\Yoink.apk` se necesitan Android Studio (SDK y Java) y el entorno `.venv` con Python 3.11:
 
