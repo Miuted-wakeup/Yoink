@@ -71,6 +71,7 @@ object Settings {
     var cover by Saved("cover", false)
     var subtitles by Saved("subtitles", false)
     var playlist by Saved("playlist", false)
+    var ownPlayer by Saved("own_player", true) // for videos and sounds, instead of another app
 
     /** Path of the cookies of the sessions opened by the user; empty without any. */
     var cookies by mutableStateOf("")

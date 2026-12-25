@@ -44,6 +44,8 @@ object Rest : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityStopped(activity: Activity) {
         visible--
+        // The icon follows the edition once the app is not seen: some launchers start it again when its icon changes.
+        if (!seen && !activity.isChangingConfigurations) Identity.apply(activity.applicationContext, Settings.edition)
         check()
     }
 

@@ -28,7 +28,7 @@ object Identity {
             (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && key == EDITIONS.first().key)
     }
 
-    /** Called when the app leaves the screen: some launchers restart it when its icon changes. */
+    /** Called when the app leaves the screen, see [Rest]. */
     fun apply(context: Context, key: String) {
         if (isCurrent(context, key)) return
         val manager = context.packageManager

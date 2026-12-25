@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Size
 import android.webkit.MimeTypeMap
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
@@ -95,6 +96,30 @@ object Gallery {
         (small.copy(Bitmap.Config.HARDWARE, false) ?: small).asImageBitmap()
     }.getOrNull()
 
+    /** Width and height of a video as it is seen; zero if the gallery does not know them. */
+    fun shape(context: Context, uri: Uri): IntSize = runCatching {
+        val columns = arrayOf(MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.ORIENTATION)
+        context.contentResolver.query(uri, columns, null, null, null)?.use {
+            if (!it.moveToFirst()) null
+            else if (it.getInt(2) % 180 == 0) IntSize(it.getInt(0), it.getInt(1)) else IntSize(it.getInt(1), it.getInt(0))
+        }
+    }.getOrNull() ?: IntSize.Zero
+
+    /** In the app that the phone has for it. */
     fun open(context: Context, uri: Uri, mime: String): Boolean =
         runCatching { context.startActivity(viewIntent(uri, mime)) }.isSuccess
+
+    /** Videos and sounds go to the player of this app, unless the user prefers another one. */
+    fun show(context: Context, uri: Uri, mime: String, title: String): Boolean {
+        val own = own(context, uri, mime, title) ?: return open(context, uri, mime)
+        context.startActivity(own)
+        return true
+    }
+
+    /** The same for a notification or a widget, which are not in any window of this app. */
+    fun showIntent(context: Context, uri: Uri, mime: String, title: String): Intent =
+        own(context, uri, mime, title)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: viewIntent(uri, mime)
+
+    private fun own(context: Context, uri: Uri, mime: String, title: String): Intent? =
+        if (Settings.ownPlayer && Clip.kind(mime) != null) PlayerActivity.intent(context, uri, mime, title) else null
 }

@@ -28,6 +28,14 @@
             android:screenOrientation="portrait"
             android:taskAffinity=""
             android:theme="@style/Sheet" />
+        <!-- It turns, changes its size and becomes a small window without starting again. -->
+        <activity
+            android:name=".PlayerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:supportsPictureInPicture="true"
+            android:theme="@style/Player" />
         <activity
             android:name=".SessionActivity"
             android:exported="false"

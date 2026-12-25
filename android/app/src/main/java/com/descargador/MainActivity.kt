@@ -122,10 +122,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) {
-            Notice.onBackground()
-            Identity.apply(applicationContext, Settings.edition)
-        }
+        if (!isChangingConfigurations) Notice.onBackground()
     }
 
     private fun select(edition: Edition) {

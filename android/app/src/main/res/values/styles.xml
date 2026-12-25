@@ -17,6 +17,9 @@
     <style name="App_lain" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/sheet_lain</item>
     </style>
+    <style name="Player" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
     <style name="Sheet" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

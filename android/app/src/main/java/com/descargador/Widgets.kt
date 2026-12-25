@@ -37,12 +37,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -64,9 +61,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /** The screens are laid out on a canvas 480 units wide, like the exported art. */
 val LocalUnit = staticCompositionLocalOf { 0.86.dp }
@@ -78,8 +73,9 @@ val HEAD = FontFamily(Typeface.create("sans-serif-condensed", Typeface.BOLD))
 val MONO = FontFamily(Font(R.font.meslo))
 
 @Composable
-fun EditionTheme(edition: Edition, content: @Composable () -> Unit) {
-    val width = LocalConfiguration.current.screenWidthDp
+fun EditionTheme(edition: Edition, turns: Boolean = false, content: @Composable () -> Unit) {
+    // A screen that turns keeps the size of its letters and buttons.
+    val width = LocalConfiguration.current.run { if (turns) smallestScreenWidthDp else screenWidthDp }
     CompositionLocalProvider(
         LocalEdition provides edition, LocalUnit provides minOf(width / 480f, 1.2f).dp, content = content,
     )
@@ -134,7 +130,18 @@ fun Modifier.highlight(): Modifier {
 }
 
 @Composable
-fun PlateButton(label: String, modifier: Modifier, main: Boolean = false, size: Number = 16, enabled: Boolean = true, onClick: () -> Unit) {
+fun PlateButton(label: String, modifier: Modifier, main: Boolean = false, size: Number = 16, enabled: Boolean = true, onClick: () -> Unit) =
+    PlateTouch(modifier, main, enabled, onClick) { ink ->
+        Label(label, Modifier.padding(horizontal = 6.u), size, ink, strong = main, align = TextAlign.Center)
+    }
+
+/** The same with a sign instead of a text. */
+@Composable
+fun PlateGlyph(glyph: Glyph, modifier: Modifier, main: Boolean = false, size: Number = 40, enabled: Boolean = true, onClick: () -> Unit) =
+    PlateTouch(modifier.semantics { contentDescription = glyph.description }, main, enabled, onClick) { GlyphMark(glyph, it, Modifier.size(size.u)) }
+
+@Composable
+private fun PlateTouch(modifier: Modifier, main: Boolean, enabled: Boolean, onClick: () -> Unit, content: @Composable (ink: Color) -> Unit) {
     val edition = LocalEdition.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -146,9 +153,7 @@ fun PlateButton(label: String, modifier: Modifier, main: Boolean = false, size: 
         modifier.plate(fill, if (main) mix(edition.accent, edition.text, .25f) else edition.line, shaded = main && !edition.console)
             .clickable(source, null, enabled, role = Role.Button, onClick = onClick),
         Alignment.Center,
-    ) {
-        Label(label, Modifier.padding(horizontal = 6.u), size, if (enabled) ink else ink.copy(alpha = .5f), strong = main, align = TextAlign.Center)
-    }
+    ) { content(if (enabled) ink else ink.copy(alpha = .5f)) }
 }
 
 /** One of several values; the chosen one is filled with the colour of the edition. */
@@ -215,15 +220,14 @@ fun consoleBar(percent: Float, cells: Int, muted: Color): AnnotatedString = buil
 /** Place of the block that goes back and forth, from 0 to 1 in a second and a half. */
 private fun sweep() = 1 - abs(Clock.time % 3000 / 1500f - 1)
 
-/** Bar of a download; a block goes back and forth while the total is unknown. */
+/** Bar of a download; a block goes back and forth while the total is unknown. The one of the console has [cells]. */
 @Composable
-fun Progress(percent: Float, modifier: Modifier = Modifier) {
+fun Progress(percent: Float, modifier: Modifier = Modifier, cells: Int = 30) {
     val edition = LocalEdition.current
     val unit = LocalUnit.current
     if (percent < 0) Clock.Hold()
     if (edition.console) {
-        val cells = 30
-        val start by remember { derivedStateOf { (sweep() * (cells - 5)).roundToInt() } }
+        val start by remember(cells) { derivedStateOf { (sweep() * (cells - 5)).roundToInt() } }
         val text = if (percent >= 0) consoleBar(percent, cells, edition.muted) else buildAnnotatedString {
             append("[")
             withStyle(SpanStyle(edition.muted)) { append("-".repeat(start)) }
@@ -363,41 +367,4 @@ private fun Portrait(edition: Edition, mask: Bitmap, pressed: Boolean) {
             if (pressed) canvas.drawBitmap(mask, 0f, 0f, shadow)
         }
     })
-}
-
-enum class Glyph(val description: String) { GEAR("Ajustes"), FOLDER("Mis descargas"), CLOSE("Cerrar"), CLEAR("Borrar el link") }
-
-@Composable
-fun GlyphButton(glyph: Glyph, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val edition = LocalEdition.current
-    val colour = edition.muted
-    Box(
-        modifier.size(44.u).clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = glyph.description }
-            .drawBehind {
-                val n = size.width / if (glyph == Glyph.CLEAR) 66 else 44
-                val c = size.width / 2
-                when (glyph) {
-                    Glyph.GEAR -> {
-                        repeat(8) {
-                            val a = it * Math.PI / 4
-                            val way = Offset(cos(a).toFloat(), sin(a).toFloat())
-                            drawLine(colour, center + way * (7 * n), center + way * (11.5f * n), 4.4f * n)
-                        }
-                        drawCircle(colour, 6.3f * n, style = Stroke(5 * n))
-                    }
-                    Glyph.FOLDER -> {
-                        val pen = Stroke(2.6f * n, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        val path = androidx.compose.ui.graphics.Path().apply {
-                            moveTo(c - 11 * n, c + 8 * n); lineTo(c - 11 * n, c - 8 * n); lineTo(c - 3 * n, c - 8 * n)
-                            lineTo(c, c - 5 * n); lineTo(c + 11 * n, c - 5 * n); lineTo(c + 11 * n, c + 8 * n); close()
-                        }
-                        drawPath(path, colour, style = pen)
-                    }
-                    Glyph.CLOSE, Glyph.CLEAR -> for (way in listOf(1f, -1f)) {
-                        drawLine(colour, Offset(c - 8 * n, c - 8 * n * way), Offset(c + 8 * n, c + 8 * n * way), 3 * n, StrokeCap.Round)
-                    }
-                }
-            },
-    )
 }
