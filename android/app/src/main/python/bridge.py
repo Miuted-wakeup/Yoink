@@ -24,6 +24,7 @@ from typing import Any
 FORMAT_SORT = ("res", "vcodec:h264", "lang", "quality", "fps", "hdr:12", "acodec:aac")
 KEPT_ANALYSES = 20
 KEPT_PLAYERS = 3
+PICTURE_LIMIT = 24_000_000  # bytes of a picture or GIF that is seen before downloading it
 LOG_LIMIT = 200_000
 
 _files = Path(".")
@@ -209,6 +210,7 @@ def analyze(job: int, url: str, cookies: str, playlist: bool, listener: Any) -> 
     return json.dumps({
         "id": number, "url": analysis.url, "site": analysis.site, "title": analysis.title,
         "files": max(analysis.count, len(analysis.items)), "playlist": analysis.is_playlist,
+        "preview": _preview_kind(analysis),
         "choices": [{
             "id": c.id, "kind": c.kind.value, "label": c.label, "detail": c.detail,
             "target": c.target, "recommended": c.recommended, "side": _side(analysis, c),
@@ -226,6 +228,38 @@ def cover(number: int) -> bytes:
         return fetch_cover(*where) if where else b""
     except Exception as exc:  # it is only an ornament
         log("info", f"No picture of the link: {exc}")
+        return b""
+
+
+def _preview_kind(analysis: Any) -> str:
+    """"video", "audio", "image" or "gif"; "loop" for a GIF that is a video, and nothing without one."""
+    from engine.media import VIDEO_EXTENSIONS, MediaKind, sample
+
+    item = sample(analysis)
+    if item is None:
+        return ""
+    loop = item.kind is MediaKind.GIF and (item.preview or item.ext in VIDEO_EXTENSIONS)
+    return "loop" if loop else item.kind.value
+
+
+def preview(number: int) -> str:
+    """Address and headers to play an analysed link."""
+    from engine.media import sample
+    from engine.sources import address
+
+    url, headers = address(sample(_analyses[number]))
+    return json.dumps({"url": url, "headers": headers})
+
+
+def picture(number: int) -> bytes:
+    """The picture or GIF of an analysed link as it is, or nothing."""
+    from engine.media import sample
+    from engine.sources import address, fetch_cover
+
+    try:
+        return fetch_cover(*address(sample(_analyses[number])), limit=PICTURE_LIMIT)
+    except Exception as exc:
+        log("warning", f"The picture could not be seen: {exc}")
         return b""
 
 

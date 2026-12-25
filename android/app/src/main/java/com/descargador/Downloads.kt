@@ -216,6 +216,29 @@ object Finder {
     fun cover(found: Analysis): ImageBitmap? =
         cover?.takeIf { it.first == found.id }?.second ?: Engine.cover(found)?.also { cover = found.id to it }
 
+    /** The site is giving the address of what is going to be seen. */
+    var opening by mutableStateOf(false)
+        private set
+
+    /** Shows what the link has before downloading it: a picture over the main screen, and the rest in the player. */
+    fun preview(context: Context) {
+        val found = analysis ?: return
+        if (found.preview == "image" || found.preview == "gif") {
+            Overlays.current = Overlay.PICTURE
+            return
+        }
+        if (opening || found.preview.isEmpty()) return
+        opening = true
+        thread(name = "preview") {
+            val clip = runCatching { Engine.preview(found) }
+            main.post {
+                opening = false
+                if (analysis !== found) return@post // another link is on the screen now
+                clip.onSuccess { PlayerActivity.show(context, it) }.onFailure { context.toast("No se pudo abrir la vista previa.") }
+            }
+        }
+    }
+
     /** Queue the marked options. */
     fun download(context: Context) {
         val found = analysis ?: return

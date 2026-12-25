@@ -529,7 +529,7 @@ private fun Meter(level: Float, modifier: Modifier = Modifier) = BoxWithConstrai
 /** Speed and repeat, or the download of what is only a preview. */
 @Composable
 private fun RowScope.Tools(player: Player, window: PlayerActivity, controls: Controls, clip: Clip, colour: Color) {
-    if (clip.preview && Finder.analysis?.url == clip.link && !Finder.sent && Finder.chosen.isNotEmpty()) {
+    if (clip.preview && window.allowDownload && Finder.analysis?.url == clip.link && !Finder.sent && Finder.chosen.isNotEmpty()) {
         PlateButton("Descargar", Modifier.size(132.u, 42.u), true) {
             Finder.download(window)
             window.finish()
@@ -703,7 +703,7 @@ private fun Listening(player: Player, window: PlayerActivity, controls: Controls
             Arrangement.SpaceBetween, Alignment.CenterHorizontally,
         ) {
             Titles(clip, player, Modifier.fillMaxWidth(), edition.text, 2)
-            Cover(clip, Modifier.weight(1f, false).height(210.u))
+            Cover(clip, window, Modifier.weight(1f, false).height(210.u))
             Column {
                 Resumed(player, edition.text)
                 Line(player, controls, edition.text)
@@ -719,12 +719,16 @@ private fun Listening(player: Player, window: PlayerActivity, controls: Controls
 
 /** The cover of a song or, if it has none, the character of the edition. */
 @Composable
-private fun Cover(clip: Clip, modifier: Modifier) {
+private fun Cover(clip: Clip, window: PlayerActivity, modifier: Modifier) {
     val context = LocalContext.current
     val (ready, picture) = produceState<Pair<Boolean, ImageBitmap?>>(false to null, clip.uri) {
         value = false to null
         value = true to withContext(Dispatchers.IO) {
-            if (clip.preview) Finder.analysis?.takeIf { it.url == clip.link }?.let(Finder::cover) else Gallery.picture(context, clip.uri, 512, 512)
+            when {
+                !clip.preview -> Gallery.picture(context, clip.uri, 512, 512)
+                window.allowDownload -> Finder.analysis?.takeIf { it.url == clip.link }?.let(Finder::cover)
+                else -> window.previewAnalysis?.let(Engine::cover)
+            }
         }
     }.value
     Box(modifier.fillMaxWidth(), Alignment.Center) {

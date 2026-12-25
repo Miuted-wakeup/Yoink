@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import itertools
 import logging
+import math
 import os
 import re
 import subprocess
@@ -48,6 +49,8 @@ from engine.media import (
 from engine.options import CookieSource
 
 COVER_LIMIT = 8_000_000  # bytes
+PREVIEW_SIDE = 480  # pixels of the shorter side: enough to know what a video is
+PREVIEW_RATE = 128  # kbps of a preview that is only sound
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0 Safari/537.36"
@@ -98,6 +101,42 @@ def _format_bytes(fmt: dict[str, Any], duration: float | None) -> int | None:
     if bitrate and duration:
         return int(bitrate * 1000 / 8 * duration)
     return None
+
+
+def _preview(info: dict[str, Any], audio_only: bool, silent: bool) -> list[tuple[str, dict[str, str]]]:
+    """Addresses and headers of light versions of what yt-dlp found.
+
+    Each has picture and sound in one file, or is a list of pieces (HLS), which phones can read.
+    The best qualities come in two separate streams, so they are of no use here.
+    """
+
+    def in_pieces(fmt: dict[str, Any]) -> bool:
+        return str(fmt.get("protocol") or "").startswith("m3u8")
+
+    def whole(fmt: dict[str, Any]) -> bool:
+        if fmt.get("ext") in ("mhtml", "flv", "f4m") or (fmt.get("vcodec") == "none") != audio_only:
+            return False
+        return silent or fmt.get("acodec") != "none"
+
+    def distance(fmt: dict[str, Any]) -> float:
+        """How far it is from the size that is enough."""
+        if audio_only:
+            value, wanted = _number(fmt.get("abr")) or _number(fmt.get("tbr")), PREVIEW_RATE
+        else:
+            sides = [side for side in map(_number, (fmt.get("width"), fmt.get("height"))) if side]
+            value, wanted = min(sides, default=None), PREVIEW_SIDE
+        return abs(math.log(value / wanted)) if value else 0
+
+    formats = [fmt for fmt in info.get("formats") or [info]
+               if _is_http(fmt.get("url") or "") and not fmt.get("has_drm")
+               and (in_pieces(fmt) or fmt.get("protocol") in (None, "http", "https"))]
+    ready = sorted(filter(whole, formats), key=distance)
+    # A single file opens sooner than the pieces. The last one names picture and sound apart.
+    chosen = [(fmt, fmt["url"]) for fmt in (
+        next((fmt for fmt in ready if not in_pieces(fmt)), None), next(filter(in_pieces, ready), None)) if fmt]
+    chosen += [(fmt, fmt["manifest_url"]) for fmt in formats if in_pieces(fmt) and _is_http(fmt.get("manifest_url") or "")][:1]
+    return [(url, {name: value for name, value in (fmt.get("http_headers") or info.get("http_headers") or {}).items()
+                   if name != "Accept-Encoding"}) for fmt, url in chosen]
 
 
 def ytdl_item(info: dict[str, Any], playlist_index: int | None = None) -> MediaItem | None:
@@ -151,6 +190,7 @@ def ytdl_item(info: dict[str, Any], playlist_index: int | None = None) -> MediaI
         widths=widths,
         has_audio=has_audio,
         thumbnail=thumbnail if thumbnail and _is_http(thumbnail) else None,
+        preview=_preview(info, kind is MediaKind.AUDIO, has_audio is False),
     )
 
 
@@ -245,6 +285,9 @@ def _probe_ytdl(
         if not info:
             return ProbeResult(source="ytdl", error="yt-dlp: no information")
         result = ytdl_result(info)
+        for where, headers in (one for item in result.items for one in item.preview):
+            if cookie := ydl.cookiejar.get_cookie_header(where):
+                headers["Cookie"] = cookie  # some sites only serve who visited the page
         if is_youtube(url) and "entries" not in info:
             result.info = ydl.sanitize_info(info, remove_private_keys=True)
         return result
@@ -360,13 +403,31 @@ def probe_gallery(url: str, cookies: CookieSource) -> ProbeResult:
     return result
 
 
-def fetch_cover(url: str, headers: dict[str, str]) -> bytes:
+def fetch_cover(url: str, headers: dict[str, str], limit: int = COVER_LIMIT) -> bytes:
     """The picture that `engine.media.cover` found; nothing if it is too large for a small one."""
     headers = {"User-Agent": USER_AGENT, **headers}
     with requests.get(url, headers=headers, timeout=10, stream=True) as answer:
         answer.raise_for_status()
-        data = answer.raw.read(COVER_LIMIT + 1, decode_content=True)
-    return data if len(data) <= COVER_LIMIT else b""
+        data = answer.raw.read(limit + 1, decode_content=True)
+    return data if len(data) <= limit else b""
+
+
+def address(item: MediaItem) -> tuple[str, dict[str, str]]:
+    """Where `engine.media.sample` can be seen, with what its site asks for."""
+    for where, headers in item.preview[:-1]:  # YouTube gives some addresses that it rejects later
+        try:
+            with requests.get(where, headers={**headers, "Range": "bytes=0-1"}, stream=True, timeout=8) as answer:
+                if answer.ok:
+                    return where, headers
+        except requests.RequestException:
+            pass
+    if item.preview:
+        return item.preview[-1]
+    session = item.session or requests.Session()
+    headers = item.headers if item.session else {"User-Agent": USER_AGENT, **item.headers}
+    request = session.prepare_request(requests.Request("GET", item.url, headers=headers))
+    return request.url, {name: value for name, value in request.headers.items()
+                         if name.lower() not in ("accept-encoding", "connection")}
 
 
 # --- OpenGraph ------------------------------------------------------------

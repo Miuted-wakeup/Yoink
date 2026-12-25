@@ -44,6 +44,8 @@ class MediaItem:
     widths: dict[int, int] = field(default_factory=dict)
     has_audio: bool | None = None
     thumbnail: str | None = None
+    # Address and headers of light versions that play without being downloaded, the best one first.
+    preview: list[tuple[str, dict[str, str]]] = field(default_factory=list, repr=False)
 
 
 @dataclass(frozen=True)
@@ -104,6 +106,13 @@ def cover(analysis: MediaAnalysis) -> tuple[str, dict[str, str]] | None:
     if first.kind in (MediaKind.IMAGE, MediaKind.GIF) and first.url:
         return first.url, first.headers
     return None
+
+
+def sample(analysis: MediaAnalysis) -> MediaItem | None:
+    """What can be seen or heard of a link before downloading it: the recommended part or, if the
+    site gives no address for it, the first one that has it."""
+    order = [*(analysis.items[index] for index in analysis.recommended.items), *analysis.items]
+    return next((item for item in order if item.preview or item.url and item.engine == "direct"), None)
 
 
 @dataclass

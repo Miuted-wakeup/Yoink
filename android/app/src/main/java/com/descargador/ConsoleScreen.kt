@@ -136,6 +136,7 @@ object Console {
             name == "ajustes" -> Overlays.current = Overlay.SETTINGS
             name == "carpeta" || name == "abrir" -> Overlays.current = Overlay.DOWNLOADS
             name == "actualizar" -> update(context)
+            name == "ver" -> see(context)
             name == "ayuda" -> help()
             name == "limpiar" || name == "clear" || name == "cls" -> lines.clear()
             name == "tema" -> theme(words.getOrNull(1).orEmpty())
@@ -149,7 +150,7 @@ object Console {
     private fun help() {
         for ((usage, meaning) in listOf(
             "pegar" to "opciones del link copiado", "1 3" to "baja las opciones 1 y 3", "mp4 <link>" to "directo en video",
-            "mp3 <link>" to "directo en audio", "gif <link>" to "directo como GIF", "imagen <link>" to "imagen o miniatura",
+            "mp3 <link>" to "directo en audio", "gif <link>" to "directo como GIF", "imagen <link>" to "imagen o miniatura", "ver" to "mira el link antes de bajarlo",
             "carpeta" to "lo que ya bajaste", "ajustes" to "formato, calidad y sesión", "actualizar" to "motor y versión nuevos",
             "tema <nombre>" to EDITIONS.joinToString(" ") { it.key }, "limpiar" to "vacía la pantalla", "cancelar" to "detiene las descargas",
         )) print(usage.padEnd(15) to Tone.COMMAND, meaning to Tone.TEXT)
@@ -182,7 +183,14 @@ object Console {
                 )
             }
             say("Toca los números y pulsa Enter.", Tone.QUIET)
+            if (found.preview.isNotEmpty()) print("ver" to Tone.COMMAND, " lo muestra antes de bajarlo" to Tone.QUIET, action = "run:ver")
         }
+    }
+
+    private fun see(context: Context) = when (Finder.analysis?.preview) {
+        null -> say("Pega un link primero.", Tone.WARNING)
+        "" -> say("Este sitio no deja verlo antes de bajarlo.", Tone.WARNING)
+        else -> Finder.preview(context)
     }
 
     private fun direct(context: Context, name: String, links: List<String>) {

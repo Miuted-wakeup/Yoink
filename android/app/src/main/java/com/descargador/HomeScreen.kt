@@ -240,10 +240,17 @@ private val KINDS = listOf("video" to "Video", "audio" to "Audio", "gif" to "GIF
 @Composable
 private fun Options(analysis: Analysis, modifier: Modifier) {
     val edition = LocalEdition.current
+    val context = LocalContext.current
     Column(modifier) {
         Row(Modifier.fillMaxWidth().height(84.u), verticalAlignment = Alignment.CenterVertically) {
             val name = KINDS.firstOrNull { it.first == analysis.recommended.kind }?.second.orEmpty().uppercase()
-            Cover(analysis.id, name, Modifier.width(150.u).fillMaxHeight()) { Finder.cover(analysis) }
+            PreviewCover(
+                analysis = analysis,
+                opening = Finder.opening,
+                modifier = Modifier.width(150.u).fillMaxHeight(),
+                fallbackLabel = name,
+                load = { Finder.cover(analysis) },
+            ) { Finder.preview(context) }
             Spacer(Modifier.width(14.u))
             Column {
                 Label(analysis.title, strong = true, lines = 2)

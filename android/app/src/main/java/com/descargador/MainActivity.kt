@@ -29,7 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import kotlin.concurrent.thread
 
-enum class Overlay { NONE, SETTINGS, DOWNLOADS }
+enum class Overlay { NONE, SETTINGS, DOWNLOADS, PICTURE }
 
 /** Open panel of the main screen; the console also opens them. */
 object Overlays {
@@ -62,14 +62,18 @@ class MainActivity : ComponentActivity() {
                 }
                 EditionTheme(edition) {
                     if (greeted) Notice.Overlay()
-                    for (overlay in listOf(Overlay.SETTINGS, Overlay.DOWNLOADS)) {
+                    for (overlay in listOf(Overlay.SETTINGS, Overlay.DOWNLOADS, Overlay.PICTURE)) {
                         AnimatedVisibility(
                             Overlays.current == overlay,
                             enter = fadeIn(tween(160)) + slideInVertically(tween(260)) { it / 3 },
                             exit = fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 3 },
                         ) {
                             BackHandler { Overlays.current = Overlay.NONE }
-                            if (overlay == Overlay.SETTINGS) SettingsPanel() else DownloadsPanel()
+                            when (overlay) {
+                                Overlay.SETTINGS -> SettingsPanel()
+                                Overlay.DOWNLOADS -> DownloadsPanel()
+                                else -> PicturePanel()
+                            }
                         }
                     }
                     if (!greeted) Splash {

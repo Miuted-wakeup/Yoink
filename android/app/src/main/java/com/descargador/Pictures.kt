@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
@@ -50,12 +51,20 @@ object Pictures {
         }.asImageBitmap().also { synchronized(shown) { shown[name] = WeakReference(it) } }
     }.getOrNull()
 
+    /** Nothing is decoded with more than [side] pixels: no screen would show them. */
+    private fun upTo(side: Int) = ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
+        val scale = side.toFloat() / maxOf(info.size.width, info.size.height)
+        if (scale < 1) decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
+    }
+
     /** A picture from the Internet, reduced to [side] pixels. */
     fun small(data: ByteArray, side: Int): ImageBitmap? = runCatching {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
-            val scale = side.toFloat() / maxOf(info.size.width, info.size.height)
-            if (scale < 1) decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
-        }.asImageBitmap()
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data)), upTo(side)).asImageBitmap()
+    }.getOrNull()
+
+    /** The same to see it whole; a GIF keeps its movement. */
+    fun whole(data: ByteArray, side: Int): Drawable? = runCatching {
+        ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(data)), upTo(side))
     }.getOrNull()
 
     /** To draw it in another picture, for the widget and the notifications. */

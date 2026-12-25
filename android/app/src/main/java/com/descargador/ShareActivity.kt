@@ -4,16 +4,21 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,10 +35,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -48,8 +56,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.concurrent.thread
 
 /**
  * Small panel over the app that shared a link: it asks for the format and downloads without
@@ -60,6 +70,10 @@ class ShareActivity : ComponentActivity() {
     private var asking by mutableStateOf(false)
     private var problem by mutableStateOf("")
     private var pasting = false
+    private val main = Handler(Looper.getMainLooper())
+    private var previewOpening by mutableStateOf(false)
+    private var pictureFor by mutableStateOf<Analysis?>(null)
+    private var previewGen = 0
 
     private companion object {
         const val ASKING = "asking"
@@ -94,6 +108,7 @@ class ShareActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        cancelPreview()
         if (isFinishing) Finder.clear() // nobody will choose any more among the options of this link
     }
 
@@ -115,12 +130,47 @@ class ShareActivity : ComponentActivity() {
         else problem = "No tienes ningún link copiado. Copia el enlace de la publicación y vuelve a tocar «Pegar link»."
     }
 
+    private fun cancelPreview() {
+        previewGen++
+        previewOpening = false
+        pictureFor = null
+    }
+
+    /** Shows what [found] has before downloading it: a picture over this panel, or the rest in the player. */
+    private fun preview(found: Analysis) {
+        if (found.preview.isEmpty()) return
+        if (found.preview == "image" || found.preview == "gif") {
+            previewGen++
+            previewOpening = false
+            pictureFor = found
+            return
+        }
+        if (previewOpening) return
+        val gen = ++previewGen
+        previewOpening = true
+        thread(name = "preview") {
+            val clip = runCatching { Engine.preview(found) }
+            main.post {
+                if (gen != previewGen) return@post
+                previewOpening = false
+                val currentFound = job?.analysis ?: Finder.analysis
+                if (isFinishing || isDestroyed || !asking || currentFound?.id != found.id ||
+                    !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                ) return@post
+                clip.onSuccess { PlayerActivity.show(this, it, allowDownload = false, analysis = found) }
+                    .onFailure { toast("No se pudo abrir la vista previa.") }
+            }
+        }
+    }
+
     private fun ask(link: String) {
+        cancelPreview()
         asking = true
         Finder.search(link)
     }
 
     private fun receive(intent: Intent) {
+        cancelPreview()
         val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_TEXT), intent.getStringExtra(Intent.EXTRA_SUBJECT)).joinToString(" ")
         val link = findLinks(text).firstOrNull()
         val file = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -140,6 +190,7 @@ class ShareActivity : ComponentActivity() {
 
     /** Replace the current download with another option of the same link. */
     private fun change(choice: Choice, from: Analysis) {
+        cancelPreview()
         job?.let(Downloads::cancel)
         job = Downloads.add(this, Job(from.url, choice.id, from))
         asking = false
@@ -153,6 +204,7 @@ class ShareActivity : ComponentActivity() {
         val shown = remember { Animatable(0f) }
         val scope = rememberCoroutineScope()
         val leave: () -> Unit = {
+            cancelPreview()
             if (asking && job == null) Finder.stop() // nobody waits for the answer any more
             scope.launch {
                 shown.animateTo(0f, tween(180))
@@ -160,16 +212,16 @@ class ShareActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(Unit) { shown.animateTo(1f, tween(320, easing = FastOutSlowInEasing)) }
-        LaunchedEffect(job?.phase) {
-            if (job?.phase == Phase.DONE) {
+        LaunchedEffect(job?.phase, asking) {
+            if (job?.phase == Phase.DONE && !asking) {
                 delay(3500)
                 leave()
             }
         }
-        BackHandler { leave() }
+        BackHandler { if (pictureFor != null) pictureFor = null else leave() }
         BoxWithConstraints(
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f * shown.value))
-                .clickable(remember { MutableInteractionSource() }, null, onClick = leave),
+                .clickable(remember { MutableInteractionSource() }, null, onClick = { if (pictureFor == null) leave() }),
         ) {
             val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             // The question needs room for the list of qualities.
@@ -192,17 +244,36 @@ class ShareActivity : ComponentActivity() {
                     }
                 }
             }
+            var lastPicture by remember { mutableStateOf<Analysis?>(null) }
+            if (pictureFor != null) lastPicture = pictureFor
+            AnimatedVisibility(
+                pictureFor != null,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(160)),
+            ) {
+                val target = pictureFor ?: lastPicture
+                DisposableEffect(Unit) {
+                    onDispose { if (pictureFor == null) lastPicture = null }
+                }
+                PicturePanel(found = target, allowDownload = false) { pictureFor = null }
+            }
         }
     }
 
+    private fun mascotScale(edition: Edition) =
+        when (edition.key) { "rebecca" -> .54f; "maka" -> .58f; "riyo", "schooldays" -> .65f; else -> .74f }
+
     @Composable
-    private fun Summary(title: String, line: String, state: String, colour: Color, size: Float = 1f) {
+    private fun Summary(
+        title: String, line: String, state: String, colour: Color, size: Float = 1f,
+        leading: (@Composable () -> Unit)? = null,
+    ) {
         val edition = LocalEdition.current
-        val scale = when (edition.key) { "rebecca" -> .54f; "maka" -> .58f; "riyo", "schooldays" -> .65f; else -> .74f }
-        Row(Modifier.fillMaxWidth().height((146 * size).u), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width((158 * size).u), Alignment.Center) { Mascot(Modifier.fillMaxWidth(), scale * size) }
+        Row(Modifier.fillMaxWidth().heightIn(min = (146 * size).u), verticalAlignment = Alignment.CenterVertically) {
+            if (leading != null) leading()
+            else Box(Modifier.width((158 * size).u), Alignment.Center) { Mascot(Modifier.fillMaxWidth(), mascotScale(edition) * size) }
             Spacer(Modifier.width(12.u))
-            Column {
+            Column(Modifier.weight(1f)) {
                 Label(title, size = 18, strong = true, lines = 2)
                 if (line.isNotEmpty()) Label(line, Modifier.padding(top = 4.u), 14.5f, edition.muted)
                 Label(state, Modifier.padding(top = 6.u), 15, colour, strong = true, lines = 4)
@@ -293,7 +364,16 @@ class ShareActivity : ComponentActivity() {
             )
         }
         val chosen = remember(found.id) { mutableStateListOf(format.options.firstOrNull(::isCurrent) ?: format.usual(found)) }
-        Summary(found.title, found.line, "Elige formato y calidad", edition.link, .7f)
+        Summary(found.title, found.line, "Elige formato y calidad", edition.link, .7f) {
+            PreviewCover(
+                analysis = found,
+                opening = previewOpening,
+                modifier = Modifier.size(150.u, (146 * .7f).u),
+                fallback = { Mascot(Modifier.fillMaxWidth(), mascotScale(edition) * .7f) },
+                load = { Engine.cover(found) },
+                onPreview = { preview(found) },
+            )
+        }
         Spacer(Modifier.height(10.u))
         Question(formats, format, chosen, {
             format = it
@@ -316,6 +396,7 @@ class ShareActivity : ComponentActivity() {
                 leave()
             }
             PlateButton("Descargar", Modifier.weight(1f).fillMaxHeight(), true, 17, chosen.isNotEmpty()) {
+                cancelPreview()
                 Settings.formats = listOf(format.name) + Settings.formats
                 // What is already being downloaded is not started again.
                 val going = current != null && current.phase != Phase.CANCELLED && chosen.any(::isCurrent)

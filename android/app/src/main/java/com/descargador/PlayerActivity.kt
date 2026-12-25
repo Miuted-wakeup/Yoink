@@ -38,6 +38,10 @@ class PlayerActivity : ComponentActivity() {
     var small by mutableStateOf(false)
         private set
     private var grown = false // the small window is gone: now it comes to the front, unless it was closed
+    var allowDownload = true
+        private set
+    var previewAnalysis: Analysis? = null
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +56,8 @@ class PlayerActivity : ComponentActivity() {
         }
         hideBars()
         Places.load(this)
+        allowDownload = intent.getBooleanExtra(DOWNLOAD, true)
+        previewAnalysis = if (intent.getBooleanExtra(PREVIEW, false)) previewOf else null
         val clip = savedInstanceState?.getString(FILE)?.let(::saved) ?: read(intent) ?: return finish()
         place = savedInstanceState?.getInt(PLACE, -1) ?: -1
         choose(clip)
@@ -72,6 +78,8 @@ class PlayerActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        allowDownload = intent.getBooleanExtra(DOWNLOAD, true)
+        previewAnalysis = if (intent.getBooleanExtra(PREVIEW, false)) previewOf else null
         read(intent)?.let {
             choose(it)
             player.open(it)
@@ -134,7 +142,10 @@ class PlayerActivity : ComponentActivity() {
         super.onDestroy()
         if (current === this) current = null
         player.release()
-        if (isFinishing && preview === player.clip) preview = null // the next one may be waiting for its own
+        if (isFinishing && (preview === player.clip || (::chosen.isInitialized && preview === chosen))) {
+            preview = null
+            previewOf = null
+        } // the next one may be waiting for its own
     }
 
     override fun onUserInteraction() {
@@ -196,6 +207,7 @@ class PlayerActivity : ComponentActivity() {
     companion object {
         private const val TITLE = "title"
         private const val PREVIEW = "preview"
+        private const val DOWNLOAD = "download"
         private const val FILE = "file"
         private const val PLACE = "place"
 
@@ -203,13 +215,19 @@ class PlayerActivity : ComponentActivity() {
 
         /** What a link has. It stays here and not in the intent because its headers can carry a session. */
         private var preview: Clip? = null
+        private var previewOf: Analysis? = null
 
         fun intent(context: Context, uri: Uri, mime: String, title: String): Intent =
             Intent(context, PlayerActivity::class.java).setDataAndType(uri, mime).putExtra(TITLE, title)
 
-        fun show(context: Context, clip: Clip) {
+        fun show(context: Context, clip: Clip, allowDownload: Boolean = true, analysis: Analysis? = null) {
             preview = clip
-            context.startActivity(Intent(context, PlayerActivity::class.java).putExtra(PREVIEW, true))
+            previewOf = analysis
+            context.startActivity(
+                Intent(context, PlayerActivity::class.java)
+                    .putExtra(PREVIEW, true)
+                    .putExtra(DOWNLOAD, allowDownload)
+            )
         }
     }
 }

@@ -2,6 +2,7 @@ package com.descargador
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,9 +39,10 @@ data class Choice(
         }
 }
 
+/** [preview] is what can be seen before downloading it: "video", "audio", "loop", "image", "gif" or nothing. */
 data class Analysis(
     val id: Int, val url: String, val site: String, val title: String,
-    val files: Int, val playlist: Boolean, val choices: List<Choice>,
+    val files: Int, val playlist: Boolean, val preview: String, val choices: List<Choice>,
 ) {
     val recommended get() = choices.firstOrNull { it.recommended } ?: choices.first()
 
@@ -155,7 +157,7 @@ object Engine {
         if (data.has("error")) throw failure(data, url)
         return Analysis(
             data.getInt("id"), data.getString("url"), data.getString("site"), data.getString("title"),
-            data.getInt("files"), data.getBoolean("playlist"),
+            data.getInt("files"), data.getBoolean("playlist"), data.getString("preview"),
             data.getJSONArray("choices").objects().map {
                 Choice(
                     it.getString("id"), it.getString("kind"), it.getString("label"),
@@ -166,18 +168,32 @@ object Engine {
         )
     }
 
-    /** Small picture of what the link has, or null. It blocks. */
-    fun cover(analysis: Analysis): ImageBitmap? {
+    private fun bytes(name: String, analysis: Analysis): ByteArray? {
         calls.incrementAndGet()
         try {
-            val data = bridge().callAttr("cover", analysis.id).toJava(ByteArray::class.java)
-            return if (data.isEmpty()) null else Pictures.small(data, 420)
+            return bridge().callAttr(name, analysis.id).toJava(ByteArray::class.java).takeIf { it.isNotEmpty() }
         } catch (_: Exception) {
             return null
         } finally {
             calls.decrementAndGet()
             Rest.check()
         }
+    }
+
+    /** Small picture of what the link has, or null. It blocks. */
+    fun cover(analysis: Analysis): ImageBitmap? = bytes("cover", analysis)?.let { Pictures.small(it, 420) }
+
+    /** The picture or the GIF of a link as it is, or null. It blocks. */
+    fun picture(analysis: Analysis): ByteArray? = bytes("picture", analysis)
+
+    /** What a link has, for the player. It blocks. */
+    fun preview(analysis: Analysis): Clip {
+        val data = call("preview", analysis.id)
+        val headers = data.getJSONObject("headers")
+        return Clip(
+            analysis.title, Uri.parse(data.getString("url")), "", analysis.preview,
+            headers.keys().asSequence().associateWith(headers::getString), analysis.url, analysis.site,
+        )
     }
 
     fun download(
