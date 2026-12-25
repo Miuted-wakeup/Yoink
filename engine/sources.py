@@ -47,6 +47,7 @@ from engine.media import (
 )
 from engine.options import CookieSource
 
+COVER_LIMIT = 8_000_000  # bytes
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0 Safari/537.36"
@@ -345,6 +346,8 @@ def probe_gallery(url: str, cookies: CookieSource) -> ProbeResult:
                     result.error = "gallery-dl: unsupported URL"
                     return result
                 result.site = str(extr.category).capitalize()
+                if extr.category == "directlink":  # a file on its own: its address says more
+                    result.site = urlsplit(url).hostname or result.site
                 _collect_gallery(extr, result, True, [_GALLERY_MESSAGE_LIMIT])
             finally:
                 config.set(("extractor",), "cookies", None)
@@ -355,6 +358,15 @@ def probe_gallery(url: str, cookies: CookieSource) -> ProbeResult:
     if not result.items and not result.error:
         result.error = "gallery-dl: no media found"
     return result
+
+
+def fetch_cover(url: str, headers: dict[str, str]) -> bytes:
+    """The picture that `engine.media.cover` found; nothing if it is too large for a small one."""
+    headers = {"User-Agent": USER_AGENT, **headers}
+    with requests.get(url, headers=headers, timeout=10, stream=True) as answer:
+        answer.raise_for_status()
+        data = answer.raw.read(COVER_LIMIT + 1, decode_content=True)
+    return data if len(data) <= COVER_LIMIT else b""
 
 
 # --- OpenGraph ------------------------------------------------------------

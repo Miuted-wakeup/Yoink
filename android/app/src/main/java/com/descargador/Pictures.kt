@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
+import java.nio.ByteBuffer
 
 /** Art exported from the desktop editions, kept in `assets/art`. */
 object Pictures {
@@ -47,6 +48,14 @@ object Pictures {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.assets, "art/$name")) { decoder, _, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_HARDWARE
         }.asImageBitmap().also { synchronized(shown) { shown[name] = WeakReference(it) } }
+    }.getOrNull()
+
+    /** A picture from the Internet, reduced to [side] pixels. */
+    fun small(data: ByteArray, side: Int): ImageBitmap? = runCatching {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
+            val scale = side.toFloat() / maxOf(info.size.width, info.size.height)
+            if (scale < 1) decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
+        }.asImageBitmap()
     }.getOrNull()
 
     /** To draw it in another picture, for the widget and the notifications. */

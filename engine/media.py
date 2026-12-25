@@ -95,6 +95,17 @@ class MediaAnalysis:
         return next((c for c in self.choices if c.id == choice_id), None)
 
 
+def cover(analysis: MediaAnalysis) -> tuple[str, dict[str, str]] | None:
+    """Address and headers of a picture that shows what a link has, if there is one."""
+    for item in analysis.items:
+        if item.thumbnail:
+            return item.thumbnail, item.headers
+    first = analysis.items[0]
+    if first.kind in (MediaKind.IMAGE, MediaKind.GIF) and first.url:
+        return first.url, first.headers
+    return None
+
+
 @dataclass
 class DownloadResult:
     url: str

@@ -208,12 +208,25 @@ def analyze(job: int, url: str, cookies: str, playlist: bool, listener: Any) -> 
         del _analyses[old]
     return json.dumps({
         "id": number, "url": analysis.url, "site": analysis.site, "title": analysis.title,
-        "count": analysis.count, "playlist": analysis.is_playlist,
+        "files": max(analysis.count, len(analysis.items)), "playlist": analysis.is_playlist,
         "choices": [{
             "id": c.id, "kind": c.kind.value, "label": c.label, "detail": c.detail,
             "target": c.target, "recommended": c.recommended, "side": _side(analysis, c),
         } for c in analysis.choices],
     })
+
+
+def cover(number: int) -> bytes:
+    """Picture of an analysed link, or nothing."""
+    from engine.media import cover as find
+    from engine.sources import fetch_cover
+
+    try:
+        where = find(_analyses[number])
+        return fetch_cover(*where) if where else b""
+    except Exception as exc:  # it is only an ornament
+        log("info", f"No picture of the link: {exc}")
+        return b""
 
 
 # --- Download ---------------------------------------------------------------

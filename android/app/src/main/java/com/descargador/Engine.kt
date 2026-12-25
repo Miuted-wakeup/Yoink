@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -24,7 +25,7 @@ data class Choice(
 
 data class Analysis(
     val id: Int, val url: String, val site: String, val title: String,
-    val playlist: Boolean, val choices: List<Choice>,
+    val files: Int, val playlist: Boolean, val choices: List<Choice>,
 ) {
     val recommended get() = choices.firstOrNull { it.recommended } ?: choices.first()
 
@@ -139,7 +140,7 @@ object Engine {
         if (data.has("error")) throw failure(data, url)
         return Analysis(
             data.getInt("id"), data.getString("url"), data.getString("site"), data.getString("title"),
-            data.getBoolean("playlist"),
+            data.getInt("files"), data.getBoolean("playlist"),
             data.getJSONArray("choices").objects().map {
                 Choice(
                     it.getString("id"), it.getString("kind"), it.getString("label"),
@@ -148,6 +149,20 @@ object Engine {
                 )
             },
         )
+    }
+
+    /** Small picture of what the link has, or null. It blocks. */
+    fun cover(analysis: Analysis): ImageBitmap? {
+        calls.incrementAndGet()
+        try {
+            val data = bridge().callAttr("cover", analysis.id).toJava(ByteArray::class.java)
+            return if (data.isEmpty()) null else Pictures.small(data, 420)
+        } catch (_: Exception) {
+            return null
+        } finally {
+            calls.decrementAndGet()
+            Rest.check()
+        }
     }
 
     fun download(
