@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         Clock.wake()
         DownloadWidget.refresh(this)
+        Updates.lookSoon(this)
     }
 
     override fun onUserInteraction() = Clock.wake()

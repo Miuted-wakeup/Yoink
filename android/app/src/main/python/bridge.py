@@ -5,8 +5,6 @@ Kotlin only exchanges text, numbers and a progress listener with this module.
 
 from __future__ import annotations
 
-import hashlib
-import io
 import itertools
 import json
 import os
@@ -100,24 +98,6 @@ def _check_programs(mark: Path, native: str) -> None:
         mark.write_text(native)
 
 
-def _use_updates(files: Path) -> None:
-    """Prefer the extractors downloaded by `update`; fall back to the ones in the app."""
-    pointer = files / "extractors" / "current"
-    if not pointer.is_file():
-        return
-    folder = str(files / "extractors" / pointer.read_text().strip())
-    sys.path.insert(0, folder)
-    try:
-        import gallery_dl  # noqa: F401
-        import yt_dlp  # noqa: F401
-    except Exception:
-        log("error", "Updated extractors failed:\n" + traceback.format_exc())
-        sys.path.remove(folder)
-        for name in [n for n in sys.modules if n.split(".")[0] in ("yt_dlp", "gallery_dl", "yt_dlp_ejs")]:
-            del sys.modules[name]
-        pointer.unlink()
-
-
 def _keep_players(files: Path) -> None:
     """Keep the player of YouTube once prepared: QuickJS takes half the time with a session.
 
@@ -145,9 +125,12 @@ def setup(files_dir: str, native_dir: str, cache_dir: str, about: str) -> str:
     os.environ["TMPDIR"] = cache_dir
     os.environ["LD_LIBRARY_PATH"] = str(_unpack_libraries(native, _files))
     os.environ["PATH"] = f"{_link_programs(native, _files)}:{os.environ.get('PATH', '/system/bin')}"
-    _use_updates(_files)
-    from engine import universal  # noqa: F401  (loads the extractors)
+    from engine import updates
 
+    def load() -> None:
+        from engine import universal  # noqa: F401  (loads the extractors)
+
+    updates.use(_files / "extractors", load, log)
     try:
         _keep_players(_files)
     except Exception:  # it only saves time, and an update of yt-dlp may change it
@@ -283,53 +266,8 @@ def cancel(job: int) -> None:
 # --- Update of the extractors -----------------------------------------------
 
 
-def _release(name: str, version: str = "") -> tuple[str, dict[str, Any], list[str]]:
-    import requests
+def update(automatic: bool) -> str:
+    """Download the newest extractors; they are used from the next start."""
+    from engine import updates
 
-    page = f"{name}/{version}" if version else name
-    response = requests.get(f"https://pypi.org/pypi/{page}/json", timeout=20)
-    response.raise_for_status()
-    data = response.json()
-    wheel = next(f for f in data["urls"] if f["filename"].endswith("-py3-none-any.whl"))
-    return data["info"]["version"], wheel, data["info"].get("requires_dist") or []
-
-
-def _install(wheel: dict[str, Any], folder: Path) -> None:
-    import requests
-
-    response = requests.get(wheel["url"], timeout=60)
-    response.raise_for_status()
-    if hashlib.sha256(response.content).hexdigest() != wheel["digests"]["sha256"]:
-        raise ValueError(f"{wheel['filename']}: checksum mismatch")
-    with zipfile.ZipFile(io.BytesIO(response.content)) as package:
-        package.extractall(folder)
-
-
-def update() -> str:
-    """Download the newest extractors from PyPI; they are used from the next start."""
-    current = json.loads(versions())
-    try:
-        ytdlp, ytdlp_wheel, requirements = _release("yt-dlp")
-        gallery, gallery_wheel, _ = _release("gallery-dl")
-        if current == {"yt-dlp": ytdlp, "gallery-dl": gallery}:
-            return json.dumps({"changed": False, "version": ytdlp})
-        wheels = [ytdlp_wheel, gallery_wheel]
-        for requirement in requirements:  # the scripts for YouTube must match yt-dlp
-            match = re.match(r"yt-dlp-ejs\s*==\s*([\w.]+)", requirement)
-            if match:
-                wheels.append(_release("yt-dlp-ejs", match.group(1))[1])
-                break
-        home = _files / "extractors"
-        folder = home / f"{ytdlp}-{gallery}"
-        shutil.rmtree(folder, ignore_errors=True)
-        folder.mkdir(parents=True)
-        for wheel in wheels:
-            _install(wheel, folder)
-        (home / "current").write_text(folder.name)
-        for old in home.iterdir():
-            if old.is_dir() and old != folder and str(old) not in sys.path:
-                shutil.rmtree(old, ignore_errors=True)
-        return json.dumps({"changed": True, "version": ytdlp})
-    except Exception as exc:
-        log("error", traceback.format_exc())
-        return json.dumps({"error": f"No se pudo actualizar: {exc}"})
+    return json.dumps(updates.update(_files / "extractors", log, automatic))

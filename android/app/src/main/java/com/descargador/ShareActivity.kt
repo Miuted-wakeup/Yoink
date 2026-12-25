@@ -82,6 +82,7 @@ class ShareActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Clock.wake()
+        Updates.lookSoon(this)
     }
 
     override fun onUserInteraction() = Clock.wake()

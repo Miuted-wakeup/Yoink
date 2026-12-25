@@ -23,7 +23,7 @@ object Rest : Application.ActivityLifecycleCallbacks {
     /** Some screen of the app is in front. */
     val seen get() = visible > 0
     private val needed
-        get() = seen || signingIn > 0 || expecting || Engine.busy || Downloads.active.isNotEmpty() || Finder.waiting
+        get() = seen || signingIn > 0 || expecting || Engine.busy || Updates.busy || Downloads.active.isNotEmpty() || Finder.waiting
     private val main = Handler(Looper.getMainLooper())
     private val leave = Runnable {
         if (DownloadWidget.busy) check() else if (!needed) Process.killProcess(Process.myPid())

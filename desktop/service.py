@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from desktop import updates
+
 FLAG = "--engine"  # given to `ytdl.exe`, which already contains the extractors
 CLOSE_WAIT = 10.0  # seconds for a download to remove its temporary files
 PROGRESS_EVERY = 0.2
@@ -25,12 +27,12 @@ class EngineError(Exception):
     """Something failed; the message is ready to be shown."""
 
 
-def extractor_version() -> str:
-    """Version of yt-dlp, from the name of its package folder: importing it is slow and large."""
-    for place in dict.fromkeys(sys.path):
-        for folder in Path(place).glob("yt_dlp-*.dist-info"):
-            return folder.name.split("-")[1].removesuffix(".dist")
-    return ""
+def tool() -> tuple[list[str], Path | None]:
+    """Command that starts `ytdl.exe`, or the same from the code, and its folder."""
+    program = Path(sys.executable)
+    if getattr(sys, "frozen", False):
+        return [str(program.with_name("ytdl.exe"))], None
+    return [str(program.with_name("python.exe")), "-m", "desktop.tool"], Path(__file__).resolve().parents[1]
 
 
 # --- In the window ----------------------------------------------------------
@@ -50,13 +52,9 @@ class Engine:
     def start(self) -> subprocess.Popen[bytes]:
         with self._gate:
             if not self.running:
-                program, folder = Path(sys.executable), None
-                command = [str(program.with_name("ytdl.exe")), FLAG]
-                if not getattr(sys, "frozen", False):
-                    command = [str(program.with_name("python.exe")), "-m", "desktop.service"]
-                    folder = Path(__file__).resolve().parents[1]
+                command, folder = tool()
                 self._process = subprocess.Popen(
-                    command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    [*command, FLAG], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, cwd=folder,
                     # Its console is hidden and ffmpeg and the others share it; without one, each
                     # of them would open a window.
@@ -210,7 +208,10 @@ def serve() -> None:
             except OSError:
                 pass  # the window is gone
 
-    import engine.universal  # noqa: F401  (ready before the first job arrives)
+    def load() -> None:
+        import engine.universal  # noqa: F401
+
+    updates.use_newest(load)  # before the first job arrives
 
     job, cancel = None, threading.Event()
     while True:
@@ -230,7 +231,3 @@ def serve() -> None:
     if job:
         job.join(CLOSE_WAIT)
     os._exit(0)
-
-
-if __name__ == "__main__":
-    serve()

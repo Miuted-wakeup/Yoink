@@ -57,7 +57,9 @@ object Settings {
     var widgetScene by Saved("widget_scene", "") // what the widgets show, so they are not drawn twice
     var widgetTried by Saved("widget_tried", 0) // hour of the last attempt to change it
     var shortcuts by Saved("shortcuts", "") // edition and version of the direct shortcuts
-    var engine by Saved("engine", "") // version of the extractors, known since the first use
+    var engine by Saved("engine", "") // versions of yt-dlp and gallery-dl, "2026.12.12-1.32.23", known since the first use
+    var autoUpdate by Saved("auto_update", true)
+    var looked by Saved("looked", 0) // hour of the last search for updates
     var shareLimit by Saved("limit", 1080) // shorter side of the video; 0 for the best one
     var videoFormat by Saved("video", "mp4")
     var audioQuality by Saved("audio", "0")

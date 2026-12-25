@@ -95,7 +95,7 @@ object Engine {
                 val versions = bridge.callAttr(
                     "setup", app.filesDir.path, app.applicationInfo.nativeLibraryDir, app.cacheDir.path, about,
                 ).toString()
-                Settings.engine = JSONObject(versions).optString("yt-dlp")
+                Settings.engine = JSONObject(versions).run { "${getString("yt-dlp")}-${getString("gallery-dl")}" }
                 ready = true
                 boot.complete(bridge)
             } catch (error: Throwable) {
@@ -165,16 +165,20 @@ object Engine {
         if (boot.isDone && !boot.isCompletedExceptionally) bridge().callAttr("cancel", job)
     }
 
-    /** Message for the user after looking for newer extractors, and whether a restart is needed. */
-    fun update(): Pair<String, Boolean> {
-        val data = call("update")
+    /**
+     * Message for the user after looking for newer extractors, and whether a restart is needed to use them. If nobody
+     * asked ([automatic]) it leaves out the ones published today; the app uses them the next time it is opened.
+     */
+    fun update(automatic: Boolean = false): Pair<String, Boolean> {
+        val data = call("update", automatic)
+        val version = data.getString("version")
         return when {
             data.has("error") -> data.getString("error") to false
             data.getBoolean("changed") -> {
-                Settings.engine = data.getString("version")
-                "Actualizado a ${data.getString("version")}." to true
+                Settings.engine = data.getString("name")
+                "Motor actualizado a $version." to true
             }
-            else -> "Ya tienes la última versión (${data.getString("version")})." to false
+            else -> "Motor al día ($version)." to false
         }
     }
 }

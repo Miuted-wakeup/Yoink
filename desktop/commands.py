@@ -34,7 +34,8 @@ HELP = (
     ("pegar", "usa el link copiado (también clic derecho)"),
     ("carpeta <ruta>", "cambia el destino; sin ruta abre el selector"),
     ("abrir", "abre la carpeta de destino"),
-    ("ajustes", "formato, calidad, metadatos, portada, subs, playlist y sesión"),
+    ("ajustes", "formato, calidad, metadatos, portada, subs, playlist, autoactualizar y sesión"),
+    ("actualizar", "busca un motor y una versión de Yoink más nuevos"),
     ("tema <nombre>", "cambia de edición: " + ", ".join(look.THEMES)),
     ("limpiar", "vacía la pantalla"),
     ("cancelar", "detiene el trabajo en marcha (Esc o Ctrl+C)"),
@@ -56,6 +57,8 @@ class ConsoleCommands:
             "portada": lambda _args: self._toggle("portada", app.thumbnail_var),
             "subs": lambda _args: self._toggle("subs", app.subtitles_var),
             "playlist": lambda _args: self._toggle("playlist", app.playlist_var),
+            "actualizar": self._update,
+            "autoactualizar": lambda _args: self._toggle("autoactualizar", app.updates_var),
             "sesion": self._session, "tema": self._theme,
             "salir": lambda _args: app._on_close(), "exit": lambda _args: app._on_close(),
         }
@@ -252,6 +255,12 @@ class ConsoleCommands:
 
     # --- Settings ---
 
+    def _update(self, _args: list[str]) -> None:
+        if self.app.news:
+            self.app.open_news()
+        elif not self._busy():
+            self.app.look_for_updates()
+
     def _help(self, _args: list[str]) -> None:
         for usage, meaning in HELP:
             name, _, rest = usage.partition(" ")
@@ -268,16 +277,17 @@ class ConsoleCommands:
              "type"),
         ]
         for name, variable in (("metadatos", app.metadata_var), ("portada", app.thumbnail_var),
-                               ("subs", app.subtitles_var), ("playlist", app.playlist_var)):
+                               ("subs", app.subtitles_var), ("playlist", app.playlist_var),
+                               ("autoactualizar", app.updates_var)):
             rows.append((name, "[x]" if variable.get() else "[ ]", name, "run"))
         rows.append(("sesion", app.session_var.get(), "sesion ninguna|archivo|firefox", "type"))
         rows.append(("carpeta", app.output_dir_var.get(), "carpeta <ruta>", "type"))
         for name, value, usage, action in rows:
-            self._term.print((f"  {name:<11}", "command"), value, tail=[(usage, "muted")],
+            self._term.print((f"  {name:<15}", "command"), value, tail=[(usage, "muted")],
                              action=f"{action}:{name}" + (" " if action == "type" else ""))
 
     def _say(self, name: str, value: str) -> None:
-        self._term.print((f"  {name:<11}", "command"), (value, "success"))
+        self._term.print((f"  {name:<15}", "command"), (value, "success"))
 
     def _toggle(self, name: str, variable: tk.BooleanVar) -> None:
         if not self._busy():

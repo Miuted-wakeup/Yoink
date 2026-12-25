@@ -46,9 +46,15 @@ Para compilar tu propio ejecutable, consulta «Generar los ejecutables».
 Pensado para publicaciones de YouTube, X (Twitter), Instagram, Pinterest, TikTok, Imgur, Facebook, Giphy y muchos otros sitios admitidos por `yt-dlp` o `gallery-dl`, además de enlaces directos a un archivo. No se garantiza ningún sitio:
 
 - Las fotos de Instagram, Reddit y cualquier contenido privado o restringido necesitan **tu propia sesión** (ver «Sesión y cookies»). No se evaden inicios de sesión ni protecciones DRM.
-- Los sitios cambian con frecuencia. Si un link deja de funcionar, actualiza los extractores: `.\.venv\Scripts\python.exe -m pip install -U yt-dlp gallery-dl` y recompila.
+- Los sitios cambian con frecuencia, por eso el motor se actualiza solo (ver «Actualizaciones»).
 - Las galerías muy largas se recortan a los primeros 100 archivos. Las playlists se descargan completas.
 - Descarga únicamente contenido sobre el que tengas derechos o permiso.
+
+## Actualizaciones
+
+Una vez al día, con Yoink abierto, busca un motor más nuevo (`yt-dlp` y `gallery-dl`). Si lo hay, lo descarga de PyPI, comprueba su suma SHA-256 y lo usa a partir del siguiente link; en el celular, a partir de la siguiente vez que abras la aplicación. Si falla, vuelve al que trae el programa. Espera 24 horas desde que se publica, por si lo retiran, y en el celular solo lo descarga con una red sin límite de datos.
+
+Solo consulta GitHub y PyPI, sin enviar datos tuyos. En el celular se apaga con «Autoactualizar», en Ajustes. En el PC puedes buscar a mano con `ytdl.exe --update` o con `actualizar` en la edición Lain, que no esperan las 24 horas, y se apaga con `autoactualizar` en esa misma edición o con `"auto_update": false` en `config.json`.
 
 ## Sesión y cookies
 
@@ -119,6 +125,7 @@ Sin `-f`, se analiza el link y se descarga la opción recomendada. Con `-f mp4|m
 | `--option ID` | Descarga esas opciones (repetible o separadas por comas) |
 | `--cookies ARCHIVO` | Usa un `cookies.txt` |
 | `--cookies-from-browser firefox` | Usa la sesión de Firefox |
+| `--update` | Actualiza el motor y dice si hay una versión nueva de Yoink |
 
 Con `--json`, la salida estándar contiene únicamente JSON; los mensajes van a la salida de error.
 

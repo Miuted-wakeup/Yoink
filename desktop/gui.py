@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -17,11 +18,11 @@ if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 # Nothing here may load the extractors: they belong to the process of `desktop.service`.
-from desktop import art
+from desktop import art, updates
 from desktop import theme as look
 from desktop.commands import SHORTCUTS, ConsoleCommands
 from desktop.console import TABS, TITLE_BAR, NaviPane, Terminal
-from desktop.service import Engine, EngineError, extractor_version
+from desktop.service import Engine, EngineError
 from desktop.widgets import (
     Button,
     Choice,
@@ -32,6 +33,7 @@ from desktop.widgets import (
     StatusLine,
     Toggle,
 )
+from engine import VERSION
 from engine.options import (
     AUDIO_QUALITIES,
     FFMPEG_HELP,
@@ -58,6 +60,7 @@ SESSION_NONE = "Sin cookies"
 SESSION_FILE = "Archivo cookies.txt..."
 SESSION_FIREFOX = "Firefox"
 _ENGINE_REST_MS = 60_000  # without work, before giving its memory back
+_UPDATES_MS = 4_000  # after opening, when nothing else is being prepared
 
 
 def _get_config_path(folder: str = "Yoink") -> Path:
@@ -80,6 +83,7 @@ def _load_config() -> dict[str, Any]:
         "embed_metadata": False,
         "embed_thumbnail": False,
         "download_subtitles": False,
+        "auto_update": True,
         "theme": look.DEFAULT_THEME,
     }
     cfg_path = _get_config_path()
@@ -152,7 +156,9 @@ class YoinkApp:
         self._progress_indeterminate = False
         self._started = time.monotonic()
         self._has_ffmpeg: bool | None = None  # not known yet
-        self.ytdlp_version = extractor_version()
+        self.ytdlp_version = updates.engine_version()
+        self.news = updates.news()  # a version of Yoink newer than this one
+        self._looking = False
 
         # Analysis results, the inputs that produced them and the rows of the tree.
         self._analyzed: tuple[Any, ...] | None = None
@@ -177,6 +183,7 @@ class YoinkApp:
         self.subtitles_var = tk.BooleanVar(
             value=bool(self._config.get("download_subtitles", False))
         )
+        self.updates_var = tk.BooleanVar(value=bool(self._config.get("auto_update", True)))
         video_format = str(self._config.get("video_format") or "mp4")
         self.format_var = tk.StringVar(
             value=video_format if video_format in VIDEO_FORMATS else "mp4"
@@ -197,6 +204,7 @@ class YoinkApp:
         self._style_title_bar()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(300, self._look_for_ffmpeg)
+        self.root.after(_UPDATES_MS, self._look_if_due)
 
     def _look_for_ffmpeg(self) -> None:
         self._has_ffmpeg = bool(detect_ffmpeg())
@@ -496,6 +504,57 @@ class YoinkApp:
             self.root.after_cancel(self._engine_rest)
         self._engine_rest = self.root.after(_ENGINE_REST_MS, end)
 
+    # --- Updates ----------------------------------------------------------
+
+    def _look_if_due(self) -> None:
+        """Once a day; an open window looks again when it ends some work."""
+        if self.updates_var.get() and updates.due():
+            self.look_for_updates(automatic=True)
+
+    def look_for_updates(self, automatic: bool = False) -> None:
+        """Only the console asks for it; by itself it just leaves a line in the record."""
+        if self._looking:
+            return
+        self._looking = True
+        if not automatic:
+            self._say("Buscando actualizaciones…", "busy")
+
+        def _worker() -> None:
+            try:
+                answer = updates.ask(automatic)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                answer = {"error": "No se pudo buscar actualizaciones."}
+            self._post(self._show_updates, answer, automatic)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_updates(self, answer: dict[str, Any], automatic: bool) -> None:
+        self._looking = False
+        engine, self.news = answer.get("engine", {}), updates.news()
+        if engine.get("changed"):
+            self.ytdlp_version = engine["version"]
+            if not self._worker_running:
+                self._engine.close()  # the next one starts with the new extractors
+            self._append_log("success", f"Motor actualizado a yt-dlp {engine['version']}.")
+        if automatic:
+            return
+        error = answer.get("error") or engine.get("error")
+        if error:
+            self._say(error, "worried")
+        elif self.news:
+            self._say(f"Ya está Yoink {self.news}. Repite actualizar para abrir su página.", "happy")
+        else:
+            self._say(f"Todo al día: Yoink {VERSION}, yt-dlp {self.ytdlp_version}.", "happy")
+
+    def open_news(self) -> None:
+        """The page of the new version, with what it brings."""
+        try:
+            os.startfile(updates.PAGE)
+        except OSError as exc:
+            self._warn("Error", f"No se pudo abrir la página:\n{exc}", "showerror")
+
+    # --- Settings ---------------------------------------------------------
+
     def _on_setting_changed(self, persist: bool = True) -> None:
         """Links, playlist mode and session define the analysis; changing them outdates it."""
         if persist:
@@ -648,6 +707,8 @@ class YoinkApp:
         self._worker_running = busy
         self._refresh_controls()
         self._rest_engine()
+        if not busy:
+            self._look_if_due()
 
     def _set_indeterminate(self, active: bool) -> None:
         if active != self._progress_indeterminate:
@@ -917,6 +978,7 @@ class YoinkApp:
                 "embed_metadata": self.metadata_var.get(),
                 "embed_thumbnail": self.thumbnail_var.get(),
                 "download_subtitles": self.subtitles_var.get(),
+                "auto_update": self.updates_var.get(),
                 "theme": self._theme.key,
             }
         )

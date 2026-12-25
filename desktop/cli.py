@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 from typing import TextIO
 
-from desktop.service import FLAG, serve
+from desktop import updates
 from engine.core import (
     ALL_FORMATS,
     AUDIO_QUALITIES,
@@ -354,6 +354,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Fuerza el modo interactivo por consola.",
     )
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="Actualiza el motor de descargas y dice si hay una versión nueva de Yoink.",
+    )
     return parser
 
 
@@ -556,6 +561,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
 
+    if args.update:
+        return updates.main(raw_argv)
     if args.interactive:
         try:
             cookies = _cookie_source(args)
@@ -566,14 +573,16 @@ def main(argv: list[str] | None = None) -> int:
     return run_cli(args)
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] == [FLAG]:  # the window uses this program as its engine
-        serve()
+def run() -> int:
     try:
-        sys.exit(main())
+        return main()
     except KeyboardInterrupt:
         print("\nOperación cancelada por el usuario.", file=sys.stderr)
-        sys.exit(130)
+        return 130
     except Exception as exc:
         print(f"\nError: {exc}", file=sys.stderr)
-        sys.exit(1)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(run())
