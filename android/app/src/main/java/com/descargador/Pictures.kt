@@ -13,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +106,11 @@ fun Art(
     }
 }
 
+/** Current frame of a loop of [frames], one every [period] milliseconds. */
+@Composable
+fun loopFrame(frames: Int, period: Long = 140): State<Int> =
+    remember(frames, period) { derivedStateOf { (Clock.time / period % frames).toInt() } }
+
 /**
  * Animated character: [name] has its [frames] in rows of [columns], one every [period]
  * milliseconds. It is drawn without smoothing, so the pixels stay sharp, and in a layer of its own,
@@ -113,7 +119,7 @@ fun Art(
 @Composable
 fun Sprite(name: String, frames: Int, modifier: Modifier, period: Long = 140, smooth: Boolean = false, columns: Int = frames) {
     val sheet = picture(name)
-    val frame by remember(frames, period) { derivedStateOf { (Clock.time / period % frames).toInt() } }
+    val frame by loopFrame(frames, period)
     Spacer(modifier.graphicsLayer {}.drawBehind {
         if (sheet == null) return@drawBehind
         val width = sheet.width / columns

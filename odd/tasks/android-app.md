@@ -45,6 +45,7 @@ Out of scope: Play Store publication, iOS, transcription.
 - [x] A18 Two defects found in the last reading: the app could close when it was opened, and deleted files were still offered
 - [x] A19 The app uses as little processor, memory and space as possible, with the same look (APK 1.4)
 - [x] A20 Named Yoink by Muted, with its licences inside the package (APK 1.5)
+- [x] A21 The outlines with curves or uneven cuts stop filling the graphics memory (APK 1.6)
 
 ## Acceptance
 - Sharing a link asks for the format and the quality (or downloads directly, if chosen in the settings) without leaving the current app, and the file appears in the gallery.
@@ -103,7 +104,19 @@ Committed on `main` at the user's request, one commit per area.
 - A19, consequences that had to be solved: the numbers of the downloads start with the clock, because the notice of a second download replaced the one of the first; the open panel is kept when the user comes back; the widgets are drawn again only if something changed.
 - A19 checks on the phone: the six editions and their widgets look the same; question panel (left open, answered, cancelled), slow download cancelled, failure and retry, sign-in page kept when leaving. With the release package: MP4 and GIF from another site, and MP3 from YouTube. No crashes and no files of the tests left. A YouTube video in MP4 was saved with the diagnostic build of this code; the three attempts with the release package were rejected by YouTube while looking for the video, after many requests of the same night.
 - What cannot be reduced here: ffmpeg is half of the APK (83 MB once unpacked) and the extractors of every site are 7 MB.
-- A20: `applicationId` and the signing key are the ones of the older versions, so 1.5 installs over them. The old downloads stay in the list, which keeps their addresses, and the new ones go to the `Yoink` folders. Two pictures of Lain had a sliver of the next frame on one side. Package, signature and screens checked on the PC; NOT tried on the phone.
+- A20: `applicationId` and the signing key are the ones of the older versions, so 1.5 installs over them. The old downloads stay in the list, which keeps their addresses, and the new ones go to the `Yoink` folders. Two pictures of Lain had a sliver of the next frame on one side. Package, signature and screens checked on the PC.
+- A20 on the phone (2026-12-25, the published APK 1.5 over 1.4): keeps the edition, the list and the permissions; opens in 225 to 270 ms with the new name; MP4 (720p) and MP3 from YouTube and a GIF from Wikimedia saved in the `Yoink` folders; a removed video gives a clear error; the question panel lists formats and qualities. No crashes, 0 % of processor at rest and no process after leaving. Not tried: icon change, share menu by hand and widget in the launcher (the phone does not accept touches from the PC).
+- A19, correction: the 97 MB of the table were measured only with Maka. Graphics memory at rest by edition, same code and conditions: Lain 54, Rebecca 56, Maka 58, Riyo 80, School Days 83 and Rias 117 MB. The release package with Rias uses 139 to 160 MB in total. Version 1.5 did not change the drawing, so this comes from 1.4. Solved in A21.
+- A21, cause: to smooth an outline with curves or uneven cuts, the GPU draws it in an atlas of 1024x1536 with four samples per pixel, about 7.5 MB for every frame on its way. The portraits of the six buttons move seven times per second and were clipped with that outline, so the atlas never went away.
+- A21, solution: `Plates.kt` paints each outline once, as a mask of one byte per pixel; the colours, the gradient and the portraits are drawn through it. Where the sides are straight, the mask holds only the corners and one column that stretches. A first version kept complete pictures in the graphics memory and was discarded: creating them added 22 ms to the opening.
+- A21 on the phone (Xiaomi, 1220x2712), graphics memory at rest in MB; about 50 are the four window buffers of the system:
+
+| | Rias | Riyo | School Days | Maka | Rebecca | Lain |
+|---|---|---|---|---|---|---|
+| Before | 100 to 124 | 78 to 80 | 83 | 58 | 56 | 54 |
+| After | 58 | 55 | 53 | 52 | 50 | 49 |
+
+- A21, release package: Riyo from 113 to 87 MB in total and Rias from 139-160 to about 91; opening 214 and 216 ms (median of ten cold starts); 24 and 25 % of a core while it moves, 0 at rest. Same look: in the area of the buttons fewer than 1,000 of 1.9 million pixels change by more than 8 of 255, always in the smoothing of an edge. Settings, question panel and progress bar were looked at one by one. A build of this code is installed on the phone of the user.
 
 ## Next step
-Confirm on the phone: 1.5, A12b, the widget in the launcher and the rest of A7.
+Publish A21 with 1.6 when the user says. Confirm on the phone: A12b, the widget in the launcher and the rest of A7.

@@ -1,5 +1,9 @@
 package com.descargador
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -17,7 +21,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -28,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -107,16 +109,8 @@ fun Modifier.plate(fill: Color, line: Color?, weight: Float = 1.3f, shaded: Bool
     val key = LocalEdition.current.key
     val unit = LocalUnit.current
     return drawWithCache {
-        val u = unit.toPx()
-        val path = silhouette(key, size, u, u * .5f)
-        val inner = if (key == "rias" && shaded) silhouette(key, size, u, 4.5f * u) else null
-        val shade = Brush.verticalGradient(listOf(Color.Transparent, mix(fill, Color.Black, .75f).copy(alpha = .4f)))
-        onDrawBehind {
-            drawPath(path, fill)
-            if (shaded) drawPath(path, shade)
-            if (line != null) drawPath(path, line, style = Stroke(weight * u, join = StrokeJoin.Round))
-            if (inner != null) drawPath(inner, mix(fill, Color.White, .34f), style = Stroke(.9f * u))
-        }
+        val paint = platePainter(key, size, unit.toPx(), fill, line, weight, shaded)
+        onDrawBehind { paint() }
     }
 }
 
@@ -241,16 +235,12 @@ fun Progress(percent: Float, modifier: Modifier = Modifier) {
         return
     }
     Box(modifier.fillMaxWidth().height(15.u).graphicsLayer {}.plate(edition.field, edition.line).drawWithCache {
-        val u = unit.toPx()
-        val path = silhouette(edition.key, size, u, u * .5f)
+        val full = platePainter(edition.key, size, unit.toPx(), edition.accent, INK.takeIf { edition.key == "rebecca" || edition.key == "maka" })
         onDrawBehind {
             val block = size.width * .24f
             val start = if (percent >= 0) 0f else sweep() * (size.width - block)
             val end = if (percent >= 0) size.width * percent.coerceIn(0f, 100f) / 100 else start + block
-            clipRect(start, 0f, end, size.height) {
-                drawPath(path, edition.accent)
-                if (edition.key == "rebecca" || edition.key == "maka") drawPath(path, INK, style = Stroke(1.3f * u))
-            }
+            clipRect(start, 0f, end, size.height) { full() }
         }
     })
 }
@@ -331,22 +321,48 @@ fun Mascot(modifier: Modifier = Modifier, scale: Float = 1f) {
 @Composable
 fun EditionButtons(modifier: Modifier = Modifier, side: Number = 54, onSelect: (Edition) -> Unit) {
     val current = LocalEdition.current
-    val unit = LocalUnit.current
+    val pixels = with(LocalDensity.current) { side.u.roundToPx() }
+    val mask = remember(current.key, pixels) { outline(current.key, pixels, pixels, pixels / side.toFloat()) }
     Row(modifier.fillMaxWidth()) {
         EDITIONS.forEachIndexed { index, edition ->
             if (index > 0) Spacer(Modifier.weight(1f))
             val on = edition.key == current.key
+            val touch = remember { MutableInteractionSource() }
+            val pressed by touch.collectIsPressedAsState()
             Box(
                 Modifier.size(side.u)
                     .plate(mix(current.sheet, edition.accent, if (on) .35f else .16f), if (on) current.accent else current.line, if (on) 2.6f else 1.2f)
-                    .clip(remember(current.key, unit) {
-                        GenericShape { size, _ -> addPath(silhouette(current.key, size, size.width / side.toFloat())) }
-                    })
-                    .clickable(role = Role.Button) { onSelect(edition) }
+                    .clickable(touch, null, role = Role.Button) { onSelect(edition) }
                     .semantics { contentDescription = "Edición ${edition.label}" },
-            ) { Sprite("sprite_${edition.key}.png", edition.spriteFrames, Modifier.fillMaxSize()) }
+            ) { Portrait(edition, mask, pressed) }
         }
     }
+}
+
+/**
+ * Pixel portrait of the character of [edition], painted through the [mask] with the outline of the buttons. Cutting it
+ * with the shape itself would make the graphics card smooth that shape again every time the character moves.
+ */
+@Composable
+private fun Portrait(edition: Edition, mask: Bitmap, pressed: Boolean) {
+    val sheet = picture("sprite_${edition.key}.png")?.asAndroidBitmap()
+    val frame by loopFrame(edition.spriteFrames)
+    Spacer(Modifier.fillMaxSize().graphicsLayer {}.drawWithCache {
+        val shader = sheet?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        val paint = exactPaint().also { it.shader = shader }
+        val shadow = exactPaint().apply { color = 0x4D000000 }
+        val place = Matrix()
+        onDrawBehind {
+            val canvas = drawContext.canvas.nativeCanvas
+            if (shader != null) {
+                place.setScale(size.width * edition.spriteFrames / sheet.width, size.height / sheet.height)
+                place.postTranslate(-frame * size.width, 0f)
+                shader.setLocalMatrix(place)
+                canvas.drawBitmap(mask, 0f, 0f, paint)
+            }
+            if (pressed) canvas.drawBitmap(mask, 0f, 0f, shadow)
+        }
+    })
 }
 
 enum class Glyph(val description: String) { GEAR("Ajustes"), FOLDER("Mis descargas"), CLOSE("Cerrar") }
