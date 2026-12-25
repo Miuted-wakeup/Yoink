@@ -21,7 +21,22 @@ import kotlin.concurrent.thread
 data class Choice(
     val id: String, val kind: String, val label: String, val detail: String,
     val target: String, val recommended: Boolean, val side: Int,
-)
+) {
+    /** Its name when its type is already in sight: "1080p", not "Video MP4 · 1080p". */
+    val short: String
+        get() = when (kind) {
+            "video" -> label.substringAfter(" · ")
+            "audio" -> label.removePrefix("Solo audio ").removePrefix("Audio ").removePrefix("Toda la lista en audio ")
+            else -> label
+        }.replaceFirstChar(Char::uppercase)
+
+    /** The size, or what is known without it: the resolution is already in the name. */
+    val about: String
+        get() {
+            val text = detail.substringAfter("~").let { if (side > 0) it.substringBefore(" · ") else it }
+            return listOf(text, if (recommended) "Recomendada" else "").filter(String::isNotEmpty).joinToString("  ·  ")
+        }
+}
 
 data class Analysis(
     val id: Int, val url: String, val site: String, val title: String,

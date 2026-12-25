@@ -365,7 +365,7 @@ private fun Portrait(edition: Edition, mask: Bitmap, pressed: Boolean) {
     })
 }
 
-enum class Glyph(val description: String) { GEAR("Ajustes"), FOLDER("Mis descargas"), CLOSE("Cerrar") }
+enum class Glyph(val description: String) { GEAR("Ajustes"), FOLDER("Mis descargas"), CLOSE("Cerrar"), CLEAR("Borrar el link") }
 
 @Composable
 fun GlyphButton(glyph: Glyph, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -375,7 +375,7 @@ fun GlyphButton(glyph: Glyph, modifier: Modifier = Modifier, onClick: () -> Unit
         modifier.size(44.u).clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = glyph.description }
             .drawBehind {
-                val n = size.width / 44
+                val n = size.width / if (glyph == Glyph.CLEAR) 66 else 44
                 val c = size.width / 2
                 when (glyph) {
                     Glyph.GEAR -> {
@@ -394,7 +394,7 @@ fun GlyphButton(glyph: Glyph, modifier: Modifier = Modifier, onClick: () -> Unit
                         }
                         drawPath(path, colour, style = pen)
                     }
-                    Glyph.CLOSE -> for (way in listOf(1f, -1f)) {
+                    Glyph.CLOSE, Glyph.CLEAR -> for (way in listOf(1f, -1f)) {
                         drawLine(colour, Offset(c - 8 * n, c - 8 * n * way), Offset(c + 8 * n, c + 8 * n * way), 3 * n, StrokeCap.Round)
                     }
                 }

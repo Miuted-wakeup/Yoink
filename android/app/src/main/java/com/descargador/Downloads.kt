@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -124,6 +125,19 @@ object Finder {
         private set
     val chosen = mutableStateListOf<String>()
 
+    /** Type of the options in sight: "video", "audio", "gif" or "image". */
+    var kind by mutableStateOf("")
+        private set
+
+    /** What is chosen is already a download. */
+    var sent by mutableStateOf(false)
+        private set
+    private var searched by mutableStateOf("")
+
+    /** There is a link that nobody has looked for yet. */
+    val typed get() = link.isNotBlank() && link != searched
+    private var cover: Pair<Int, ImageBitmap>? = null
+
     /** Something would be lost if the app closed now: a search, a link or options that are not a download yet. */
     val waiting: Boolean
         get() {
@@ -140,9 +154,12 @@ object Finder {
         stop()
         val current = turn
         link = url
+        searched = url
         analysis = null
+        cover = null
         message = ""
         notice = ""
+        sent = false
         busy = true
         thread(name = "analysis") {
             val result = runCatching {
@@ -155,7 +172,10 @@ object Finder {
                 message = result.exceptionOrNull()?.message.orEmpty()
                 needsLogin = (result.exceptionOrNull() as? EngineError)?.login == true
                 chosen.clear()
-                analysis?.let { chosen.add(it.recommended.id) }
+                analysis?.let {
+                    chosen.add(it.recommended.id)
+                    kind = it.recommended.kind
+                }
                 whenReady(analysis)
             }
         }
@@ -171,14 +191,30 @@ object Finder {
     fun clear() {
         stop()
         link = ""
+        searched = ""
         analysis = null
+        cover = null
         message = ""
         chosen.clear()
     }
 
     fun toggle(choice: Choice) {
+        sent = false
         if (!chosen.remove(choice.id)) chosen.add(choice.id)
     }
+
+    /** Options of another type, with the best one already chosen. */
+    fun show(another: String) {
+        val options = analysis?.choices.orEmpty().filter { it.kind == another }
+        kind = another
+        sent = false
+        chosen.clear()
+        (options.firstOrNull { it.recommended } ?: options.firstOrNull())?.let { chosen.add(it.id) }
+    }
+
+    /** Picture of the link, kept while its options are in sight. It blocks the first time. */
+    fun cover(found: Analysis): ImageBitmap? =
+        cover?.takeIf { it.first == found.id }?.second ?: Engine.cover(found)?.also { cover = found.id to it }
 
     /** Queue the marked options. */
     fun download(context: Context) {
@@ -186,6 +222,7 @@ object Finder {
         found.choices.filter { it.id in chosen }.forEach {
             Downloads.add(context, Job(found.url, it.id, found))
         }
+        sent = true
     }
 }
 

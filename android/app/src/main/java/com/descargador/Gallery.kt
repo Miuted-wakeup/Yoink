@@ -3,10 +3,14 @@ package com.descargador
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Size
 import android.webkit.MimeTypeMap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.io.InputStream
 
@@ -84,6 +88,12 @@ object Gallery {
         intent.setType(mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         return Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
+
+    /** Small picture of a file, or null if it has none. It blocks. */
+    fun picture(context: Context, uri: Uri, width: Int, height: Int): ImageBitmap? = runCatching {
+        val small = context.contentResolver.loadThumbnail(uri, Size(width, height), null)
+        (small.copy(Bitmap.Config.HARDWARE, false) ?: small).asImageBitmap()
+    }.getOrNull()
 
     fun open(context: Context, uri: Uri, mime: String): Boolean =
         runCatching { context.startActivity(viewIntent(uri, mime)) }.isSuccess
