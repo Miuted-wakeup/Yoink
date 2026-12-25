@@ -12,8 +12,8 @@ Usa `yt-dlp` (video y audio), `gallery-dl` (imágenes y galerías), las etiqueta
 
 En [Releases](https://github.com/Miuted-wakeup/Yoink/releases) están listos el programa y la app, con lo que cambió en cada versión.
 
-- **Windows**: baja `Yoink-1.5-windows.zip`, descomprímelo y abre `Yoink.exe`. No necesita Python, pero sí `ffmpeg`; si no lo tienes, instálalo con `winget install Gyan.FFmpeg` y vuelve a abrir el programa.
-- **Android** (10 o superior, 64 bits): baja `Yoink-1.5.apk` en el celular y ábrelo. Android pide permiso para instalar aplicaciones desde el navegador.
+- **Windows**: baja `Yoink-1.6-windows.zip`, descomprímelo y abre `Yoink.exe`. No necesita Python, pero sí `ffmpeg`; si no lo tienes, instálalo con `winget install Gyan.FFmpeg` y vuelve a abrir el programa.
+- **Android** (10 o superior, 64 bits): baja `Yoink-1.6.apk` en el celular y ábrelo. Android pide permiso para instalar aplicaciones desde el navegador.
 
 No están firmados con un certificado comercial, así que Windows y Android avisan que el autor es desconocido. En Windows se continúa con «Más información» y «Ejecutar de todas formas».
 

@@ -88,7 +88,7 @@ open class DownloadWidget : AppWidgetProvider() {
                 History.check(app)
                 val manager = AppWidgetManager.getInstance(app)
                 val sizes = all(app).associateWith { size(app, manager.getAppWidgetOptions(it)) }
-                val scene = "${Settings.edition} ${app.appVersion} $sizes ${History.present.firstOrNull()?.uri} ${state()}"
+                val scene = "${Settings.edition} ${BuildConfig.VERSION_NAME} $sizes ${History.present.firstOrNull()?.uri} ${state()}"
                 if (sizes.isNotEmpty() && scene != Settings.widgetScene) {
                     sizes.keys.forEach { draw(app, it) }
                     Settings.widgetScene = scene
@@ -122,7 +122,7 @@ open class DownloadWidget : AppWidgetProvider() {
 
         /** The menu of widgets shows the chosen edition. Android 15 allows it, a few times per hour. */
         private fun suggest(context: Context) {
-            val sample = "${Settings.edition} ${context.appVersion}"
+            val sample = "${Settings.edition} ${BuildConfig.VERSION_NAME}"
             val hour = (System.currentTimeMillis() / 3_600_000).toInt()
             if (Build.VERSION.SDK_INT < 35 || Settings.widgetSample == sample || Settings.widgetTried == hour) return
             Settings.widgetTried = hour

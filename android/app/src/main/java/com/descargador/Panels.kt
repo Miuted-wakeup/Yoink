@@ -153,7 +153,7 @@ fun SettingsPanel() = Drawer("Ajustes") {
         Spacer(Modifier.height(16.u))
         Section("Versión")
         Label(
-            update.ifEmpty { "App ${context.appVersion}${if (Settings.engine.isEmpty()) "" else " · motor ${Settings.engine}"}. Actualiza el motor si un sitio deja de funcionar." },
+            update.ifEmpty { "App ${BuildConfig.VERSION_NAME}${if (Settings.engine.isEmpty()) "" else " · motor ${Settings.engine}"}. Actualiza el motor si un sitio deja de funcionar." },
             Modifier.padding(vertical = 6.u), 14, edition.muted, lines = 3,
         )
         Row(Modifier.fillMaxWidth().height(46.u), Arrangement.spacedBy(10.u)) {

@@ -50,7 +50,7 @@ object Identity {
     /** Direct targets of the share menu; they also appear when the icon is held. */
     fun publishShortcuts(context: Context, key: String) {
         val edition = edition(key)
-        val stamp = "$key ${context.appVersion}"
+        val stamp = "$key ${BuildConfig.VERSION_NAME}"
         if (Settings.shortcuts == stamp) return // the system keeps them
         runCatching {
             context.getSystemService(ShortcutManager::class.java).dynamicShortcuts = SHORTCUTS.mapIndexed { rank, (id, label, badge) ->

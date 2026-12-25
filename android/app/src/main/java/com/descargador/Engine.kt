@@ -59,8 +59,6 @@ class NoticeListener(private val report: (String) -> Unit) {
     fun onNotice(text: String) = report(text)
 }
 
-val Context.appVersion: String get() = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
-
 /** Length of the video, as in "3:24"; empty for a gallery. */
 val Analysis.duration
     get() = choices.firstNotNullOfOrNull { it.detail.substringAfterLast(" · ").takeIf { part -> ':' in part } }.orEmpty()
@@ -93,7 +91,7 @@ object Engine {
                 if (!Python.isStarted()) Python.start(AndroidPlatform(app))
                 val bridge = Python.getInstance().getModule("bridge")
                 // Heads the record, so a copy of it says which version and phone it comes from.
-                val about = "Yoink ${app.appVersion} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}"
+                val about = "Yoink ${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}"
                 val versions = bridge.callAttr(
                     "setup", app.filesDir.path, app.applicationInfo.nativeLibraryDir, app.cacheDir.path, about,
                 ).toString()
