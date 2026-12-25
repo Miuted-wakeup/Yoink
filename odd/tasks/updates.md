@@ -23,11 +23,11 @@ yt-dlp changed 93 times in the last 30 days because the sites change. The phone 
 
 ## Tasks (all inline; single writer)
 - [x] U1 The update of the phone moves to `engine/updates.py`, with the rules above, for both
-- [x] U2 Windows: the engine uses it, the daily look runs in its own process, and `ytdl --update` and the console say when there is a new version
+- [x] U2 Windows: the engine uses it, the daily look runs in its own process, and `ytdl --update` and the console say when there is a new version; since 1.7 also the settings of the window
 - [x] U3 Phone: the update is automatic and the settings show a button when there is a new version
 - [x] U4 README, and the draft of the notes of the next version with the improvement in percentages (request of the user)
 - [ ] U5 Windows: YouTube without Node when it gives the same qualities
-- [ ] U6 The notice with the style of each edition: in design, nothing of it goes into the programs until the user says so
+- [ ] U6 The notice with the style of each edition: in design, nothing of it goes into the programs until the user says so; see E5 of `experience.md`
 
 ## Acceptance
 - An old extractor version becomes the new one without touching anything, and a broken one does not stop the engine.
@@ -44,7 +44,7 @@ TDD off, no new tests and no commits unless the user asks (their rules). Nothing
 - Bug found on the way: an engine downloaded on the phone stayed in use after installing an APK with a newer one. `current` compares both now.
 - Window: opens in 0.45 s and uses 24.6 MB, as in 1.5. The first opening of the day starts the search 4.7 s later in another process, which ends 3 s after.
 - Phone: 87 MB with Riyo, 24 % of a core while it moves and 0 at rest; opening 225 ms (median of thirty).
-- The version is one for both programs: `VERSION` in `engine/__init__.py`, now 1.6. `versionCode` is 7.
+- The version is one for both programs: `VERSION` in `engine/__init__.py`. `versionCode` goes up by one with each: 7 is 1.6.
 - The look on the phone uses the network only with the app in front: Android gave no connection to a process of tests in the background.
 - U5 not decided: YouTube blocked this network during the tests, so a 4K video could not be compared with and without Node.
 - Existing tests were not run (rule of the user).

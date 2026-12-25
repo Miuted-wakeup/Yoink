@@ -18,7 +18,7 @@ android {
         applicationId = "com.descargador"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
+        versionCode = 8
         // The same number as the desktop program.
         versionName = Regex("VERSION = \"(.+?)\"").find(rootDir.parentFile.resolve("engine/__init__.py").readText())!!.groupValues[1]
         ndk { abiFilters += "arm64-v8a" }

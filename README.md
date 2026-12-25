@@ -12,8 +12,8 @@ Usa `yt-dlp` (video y audio), `gallery-dl` (imágenes y galerías), las etiqueta
 
 En [Releases](https://github.com/Miuted-wakeup/Yoink/releases) están listos el programa y la app, con lo que cambió en cada versión.
 
-- **Windows**: baja `Yoink-1.6-windows.zip`, descomprímelo y abre `Yoink.exe`. No necesita Python, pero sí `ffmpeg`; si no lo tienes, instálalo con `winget install Gyan.FFmpeg` y vuelve a abrir el programa.
-- **Android** (10 o superior, 64 bits): baja `Yoink-1.6.apk` en el celular y ábrelo. Android pide permiso para instalar aplicaciones desde el navegador.
+- **Windows**: baja `Yoink-1.7-windows.zip`, descomprímelo y abre `Yoink.exe`. No necesita Python, pero sí `ffmpeg`; si no lo tienes, instálalo con `winget install Gyan.FFmpeg` y vuelve a abrir el programa.
+- **Android** (10 o superior, 64 bits): baja `Yoink-1.7.apk` en el celular y ábrelo. Android pide permiso para instalar aplicaciones desde el navegador.
 
 No están firmados con un certificado comercial, así que Windows y Android avisan que el autor es desconocido. En Windows se continúa con «Más información» y «Ejecutar de todas formas».
 
@@ -55,9 +55,9 @@ Pensado para publicaciones de YouTube, X (Twitter), Instagram, Pinterest, TikTok
 Una vez al día, con Yoink abierto, revisa dos cosas:
 
 - **El motor** (`yt-dlp` y `gallery-dl`): si hay uno más nuevo, lo descarga de PyPI, comprueba su suma SHA-256 y lo usa a partir del siguiente link; en el celular, a partir de la siguiente vez que abras la aplicación. Si falla, vuelve al que trae el programa. Espera 24 horas desde que se publica, por si lo retiran, y en el celular solo lo descarga con una red sin límite de datos.
-- **Yoink**: si este repositorio tiene una versión nueva, en el celular sale en Ajustes un botón que abre su página. En el PC lo dicen `ytdl.exe --update` y la edición Lain, con `actualizar`. No se instala sola.
+- **Yoink**: si este repositorio tiene una versión nueva, sale en Ajustes un botón que abre su página. No se instala sola.
 
-Solo consulta GitHub y PyPI, sin enviar datos tuyos. En el celular se apaga con «Autoactualizar», en Ajustes, y ahí mismo puedes buscar a mano, que no espera las 24 horas. En el PC se busca a mano con esos dos comandos y se apaga con `autoactualizar` en la edición Lain o con `"auto_update": false` en `config.json`.
+Solo consulta GitHub y PyPI, sin enviar datos tuyos. Se apaga con «Autoactualizar», en Ajustes. Ahí mismo puedes buscar a mano, que no espera las 24 horas. También sirven `actualizar` en la edición de Lain y `ytdl.exe --update`.
 
 ## Sesión y cookies
 
@@ -69,19 +69,19 @@ YouTube rechaza por ratos las peticiones de algunas redes y pide una sesión inc
 
 La ventana tiene seis ediciones: **Rias**, **Riyo**, **Rebecca**, **Maka**, **School Days** y **Lain**. Cada una tiene su personaje, sus colores y un panel con adornos de su serie. Se cambian con los retratos en pixel art de la parte superior y la elección se recuerda. Para no gastar procesador, los personajes se quedan quietos unos segundos después de que dejas de usar la ventana y vuelven a moverse en cuanto pasas el ratón por ella. Las animaciones se desactivan del todo si Windows tiene apagados los efectos de animación.
 
-En la lista, un clic elige una opción por link; con Ctrl + clic (o clic en la marca) se eligen varias. La marca rellena indica lo que se va a descargar.
+La ventana muestra solo lo que toca en cada momento:
+
+1. **Pega un link** con el botón o con Ctrl+V en cualquier parte. La búsqueda empieza sola.
+2. **Elige** el tipo (video, audio, GIF o imagen) y la calidad. La miniatura confirma que es el contenido que querías, y la opción recomendada ya viene marcada. Con Ctrl + clic se eligen varias.
+3. **Descarga.** El progreso ocupa el sitio del botón, y mientras tanto puedes pegar otro link: lo que elijas se pone en cola.
+
+Si pegas varios links a la vez, salen en una sola lista con sus opciones. **Mis descargas** guarda lo que bajaste, con un clic para abrirlo o ver su carpeta, y lo que falló, para reintentarlo. Lo demás está en **Ajustes**: formato de video, calidad de audio, metadatos, portada, subtítulos, listas completas, sesión, carpeta, qué hacer al terminar, actualizaciones y registro.
 
 La edición **Lain** es una consola. Pega un link y pulsa Enter para ver sus opciones numeradas; escribe los números (`1 3`) o pulsa Enter para descargar las recomendadas. `mp3 <link>`, `mp4 <link>`, `gif <link>` e `imagen <link>` descargan directamente, y las teclas F1 a F9 son accesos directos. `ayuda` muestra todos los comandos.
 
 Para añadir una edición: guarda la imagen en `desktop/assets/<clave>.jpg` y sus sprites en `desktop/assets/sprites/`, agrega las entradas de `THEMES`, `SPRITES` y `FIGURES` en `desktop/theme.py` y dibuja su borde y su icono en `desktop/art.py`.
 
-Para descargar:
-
-1. Pega uno o varios links (el botón **Pegar** inicia el análisis; también puedes pulsar **Analizar**).
-2. Elige una o varias opciones de la lista (Ctrl o Shift para selección múltiple). La recomendada viene marcada; seleccionar la fila del link equivale a elegir su recomendada.
-3. Pulsa **Descargar**.
-
-Según el contenido se ofrecen video por resolución, audio (`mp3`, `m4a`, `wav`, `flac`, `opus`), GIF, imagen original, JPG/PNG, toda la galería o elementos sueltos, y la miniatura. También puedes elegir el contenedor de video (`mp4`, `mkv`, `webm`), la calidad de audio, metadatos, miniatura incrustada y subtítulos (`es,en`) para video y audio, playlist completa, sesión y carpeta de destino. La configuración se guarda en `%APPDATA%\Yoink\config.json`.
+Según el contenido se ofrecen video por resolución, audio (`mp3`, `m4a`, `wav`, `flac`, `opus`), GIF, imagen original, JPG/PNG, toda la galería o elementos sueltos, y la miniatura. Los subtítulos son `es,en`. La configuración se guarda en `%APPDATA%\Yoink\config.json` y la lista de descargas, a su lado, en `downloads.json`.
 
 Nunca se sobrescribe un archivo existente (se agrega ` (2)`, ` (3)`...). Las galerías de varios archivos se guardan en una subcarpeta con el título.
 
@@ -92,7 +92,7 @@ La carpeta `android/` contiene la misma herramienta para el celular (Android 10 
 ![Panel al compartir un link y pantallas de carga](docs/compartir.jpg)
 
 - **Compartir**: en cualquier red social, toca «Compartir» y elige **Yoink**. Un panel pregunta el formato y la calidad sin salir de esa aplicación, y el archivo queda en la galería. En Ajustes puedes hacer que descargue directo.
-- **Pegar un link**: muestra las mismas opciones que el programa de escritorio.
+- **Pegar un link**: el botón grande de abajo busca el link copiado y muestra su miniatura, los tipos de archivo y las calidades. Al abrir la aplicación también están tus tres últimas descargas.
 - **Widget**: copia un link, toca «Pegar link» en la pantalla de inicio y elige el formato. También muestra el progreso y abre la última descarga.
 - **Mis descargas**: lo que terminó y sigue en la galería, y lo que falló, con el motivo y un botón para reintentar.
 - El icono, la entrada del menú de compartir, el widget y la pantalla de carga siguen la edición elegida. El icono cambia al salir de la aplicación.
