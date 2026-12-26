@@ -4,6 +4,8 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -66,7 +68,9 @@ import kotlin.random.Random
  */
 object Notice {
     private const val AUTO_HIDE_MS = 25_000L
+    private const val RECYCLE_DELAY_MS = 500L
     private const val ENTRANCE_DELAY_MS = 300L
+    private val main = Handler(Looper.getMainLooper())
     private const val SLIDE_IN_MS = 550
     private const val GLITCH_IN_MS = 600
     private const val SLIDE_OUT_MS = 220
@@ -464,9 +468,9 @@ object Notice {
         DisposableEffect(mode, key, faceId) {
             onDispose {
                 disposed = true
-                // Drop strong references only; NativeAllocationRegistry frees native pixels safely
-                // without risking HWUI drawing a recycled bitmap during exit/crossfade frames.
+                val stale = assets
                 assets = null
+                if (stale != null) main.postDelayed({ stale.recycle() }, RECYCLE_DELAY_MS)
             }
         }
 
@@ -557,10 +561,18 @@ object Notice {
         var playStep by remember(assets) { mutableIntStateOf(if (isMoving && !hasEntered) 0 else -1) }
         var signalTick by remember(assets) { mutableIntStateOf(0) }
         var signalPlayer by remember(assets) { mutableStateOf<SignalPlayer?>(null) }
+        var cardDisposed by remember(assets) { mutableStateOf(false) }
+
+        fun releaseSignalLater() {
+            val stale = signalPlayer ?: return
+            signalPlayer = null
+            main.postDelayed({ stale.release() }, RECYCLE_DELAY_MS)
+        }
 
         DisposableEffect(assets) {
             onDispose {
-                signalPlayer = null
+                cardDisposed = true
+                releaseSignalLater()
             }
         }
 
@@ -570,8 +582,12 @@ object Notice {
                 val player = withContext(Dispatchers.IO) {
                     SignalPlayer(assets.faceRaw).also { it.render(0) }
                 }
-                signalPlayer = player
-                signalTick++
+                if (cardDisposed) {
+                    player.release()
+                } else {
+                    signalPlayer = player
+                    signalTick++
+                }
             }
         }
 
@@ -630,7 +646,7 @@ object Notice {
                     val done = withContext(Dispatchers.IO) { player.render(step) }
                     if (done) {
                         playStep = -1
-                        signalPlayer = null
+                        releaseSignalLater()
                     } else {
                         playStep = step
                         signalTick++
@@ -642,23 +658,29 @@ object Notice {
             }
             if (player != null) {
                 playStep = -1
-                signalPlayer = null
+                releaseSignalLater()
             } else {
                 playStep = spec.order.size * spec.rounds - 1
             }
         }
 
-        // 25-second auto-dismiss timer, counting only while the app is visible.
+        // 25-second auto-dismiss timer, single delay paused/saved when hidden or stopped.
         LaunchedEffect(lifecycleStarted, exiting, assets) {
             if (!lifecycleStarted || exiting) return@LaunchedEffect
-            var last = SystemClock.uptimeMillis()
-            while (remainingMs > 0L) {
-                delay(250)
-                val now = SystemClock.uptimeMillis()
-                remainingMs -= (now - last).coerceAtLeast(0L)
-                last = now
+            val wait = remainingMs.coerceAtLeast(0L)
+            if (wait == 0L) {
+                exit(false)
+                return@LaunchedEffect
             }
-            exit(false)
+            val startedAt = SystemClock.uptimeMillis()
+            try {
+                delay(wait)
+                remainingMs = 0L
+                exit(false)
+            } finally {
+                val elapsed = (SystemClock.uptimeMillis() - startedAt).coerceAtLeast(0L)
+                remainingMs = (wait - elapsed).coerceAtLeast(0L)
+            }
         }
 
         BoxWithConstraints(Modifier.fillMaxSize()) {
