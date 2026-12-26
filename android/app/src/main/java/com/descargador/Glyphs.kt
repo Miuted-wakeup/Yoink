@@ -30,6 +30,7 @@ enum class Glyph(val description: String) {
     LOCK("Bloquear la pantalla"), UNLOCK("Desbloquear la pantalla"), TURN("Girar la pantalla"),
     FILL("Llenar la pantalla"), FIT("Ver el video completo"), WINDOW("Ventana pequeña"), MORE("Más opciones"),
     REPEAT("Repetir"), REPEAT_ONE("Repetir este"), SOUND("Volumen"), SUN("Brillo"),
+    NOTE("Música"), MORE_VERT("Más opciones"),
 }
 
 @Composable
@@ -128,5 +129,13 @@ fun DrawScope.glyph(glyph: Glyph, colour: Color) {
                 drawLine(colour, center + way * (8.5f * n), center + way * (12 * n), 2.6f * n, StrokeCap.Round)
             }
         }
+        Glyph.NOTE -> {
+            drawLine(colour, at(-2, 7), at(-2, -9), 2.6f * n, StrokeCap.Round)
+            drawLine(colour, at(10, 5), at(10, -11), 2.6f * n, StrokeCap.Round)
+            solid(-2 to -10, 10 to -12, 10 to -7, -2 to -5)
+            drawOval(colour, at(-10, 4), Size(9f * n, 7f * n))
+            drawOval(colour, at(2, 2), Size(9f * n, 7f * n))
+        }
+        Glyph.MORE_VERT -> for (y in listOf(-9, 0, 9)) drawCircle(colour, 2.6f * n, at(0, y))
     }
 }

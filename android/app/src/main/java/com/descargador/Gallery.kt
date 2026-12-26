@@ -4,6 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -14,6 +17,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.io.InputStream
+import java.nio.ByteBuffer
 
 /** Copies finished files to the shared folders of the phone. */
 object Gallery {
@@ -90,11 +94,58 @@ object Gallery {
         return Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+    /** Checks whether a gallery uri can still be opened for reading. It blocks. */
+    fun exists(context: Context, uri: Uri): Boolean = runCatching {
+        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+    }.getOrDefault(false)
+
+    /** Small picture bitmap of a file, or null if it has none. Falls back to embedded cover for audio. It blocks. */
+    fun pictureBitmap(context: Context, uri: Uri, width: Int, height: Int, mime: String = ""): Bitmap? {
+        val loaded = runCatching { context.contentResolver.loadThumbnail(uri, Size(width, height), null) }.getOrNull()
+        val raw = loaded ?: if (mime.startsWith("audio/", ignoreCase = true)) embeddedArt(context, uri, width, height) else null
+        if (raw == null) return null
+        val hw = runCatching { raw.copy(Bitmap.Config.HARDWARE, false) }.getOrNull()
+        return if (hw != null && hw !== raw) {
+            raw.recycle()
+            hw
+        } else {
+            raw
+        }
+    }
+
+    private fun embeddedArt(context: Context, uri: Uri, width: Int, height: Int): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val bytes = retriever.embeddedPicture ?: return null
+            runCatching {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_HARDWARE
+                    val target = maxOf(width, height).coerceAtLeast(1)
+                    val largest = maxOf(info.size.width, info.size.height)
+                    if (largest > target) {
+                        val scale = target.toFloat() / largest
+                        decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
+                    }
+                }
+            }.getOrElse {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                val target = maxOf(width, height).coerceAtLeast(1)
+                while (bounds.outWidth / sample > target * 2 || bounds.outHeight / sample > target * 2) sample *= 2
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     /** Small picture of a file, or null if it has none. It blocks. */
-    fun picture(context: Context, uri: Uri, width: Int, height: Int): ImageBitmap? = runCatching {
-        val small = context.contentResolver.loadThumbnail(uri, Size(width, height), null)
-        (small.copy(Bitmap.Config.HARDWARE, false) ?: small).asImageBitmap()
-    }.getOrNull()
+    fun picture(context: Context, uri: Uri, width: Int, height: Int, mime: String = ""): ImageBitmap? =
+        pictureBitmap(context, uri, width, height, mime)?.asImageBitmap()
 
     /** Width and height of a video as it is seen; zero if the gallery does not know them. */
     fun shape(context: Context, uri: Uri): IntSize = runCatching {

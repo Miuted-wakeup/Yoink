@@ -96,13 +96,16 @@ class DownloadService : Service() {
         val folder = File(cacheDir, "jobs/${job.id}")
         try {
             if (!job.phase.active) return
+            val meta = HashMap<Uri, Pair<Long, String>>()
             val saved = if (job.shared != null) {
                 job.phase = Phase.SAVING
-                listOf(Gallery.publish(this, job.shared))
-            } else fetch(job, folder)
+                val file = Gallery.publish(this, job.shared)
+                meta[file.uri] = DownloadMedia.probeUri(this, file.uri, file.mime)
+                listOf(file)
+            } else fetch(job, folder, meta)
             if (saved != null) {
                 job.files = saved
-                History.add(saved)
+                History.add(saved, job.analysis?.site.orEmpty(), meta)
                 Failures.remove(job.url)
                 job.phase = Phase.DONE
             }
@@ -123,7 +126,7 @@ class DownloadService : Service() {
     }
 
     /** Null when the user cancelled it. */
-    private fun fetch(job: Job, folder: File): List<SavedFile>? {
+    private fun fetch(job: Job, folder: File, meta: MutableMap<Uri, Pair<Long, String>>): List<SavedFile>? {
         fun step(phase: Phase): Boolean {
             if (!job.phase.active) return false
             job.phase = phase
@@ -166,7 +169,10 @@ class DownloadService : Service() {
         job.error = result.error // some files of a gallery may have failed
         return result.files.map { path ->
             val file = File(path)
-            Gallery.publish(this, file, file.parentFile!!.relativeTo(folder).path)
+            val published = Gallery.publish(this, file, file.parentFile!!.relativeTo(folder).path)
+            val probed = DownloadMedia.probeFile(file, published.mime)
+            if (probed.first != 0L || probed.second.isNotEmpty()) meta[published.uri] = probed
+            published
         }
     }
 

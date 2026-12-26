@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -261,12 +262,16 @@ open class StoredList<T>(
 ) {
     val entries = mutableStateListOf<T>()
     private lateinit var file: File
+    private val saveLock = Any()
+    private val saveGen = AtomicInteger()
 
     fun load(context: Context) {
         file = File(context.filesDir, name)
         entries.clear()
         runCatching { JSONArray(file.readText()).objects().mapTo(entries, read) }
     }
+
+    protected fun currentSaveGen() = saveGen.get()
 
     protected fun put(added: List<T>) {
         entries.addAll(0, added)
@@ -278,22 +283,58 @@ open class StoredList<T>(
         if (entries.removeAll(test)) save()
     }
 
-    private fun save() {
+    protected fun writeSnapshot(snapshot: List<T>, expectedGen: Int? = null) {
+        if (!::file.isInitialized) return
         val data = JSONArray()
-        entries.toList().forEach { data.put(write(it)) }
-        runCatching { file.writeText(data.toString()) }
+        snapshot.forEach { data.put(write(it)) }
+        val text = data.toString()
+        synchronized(saveLock) {
+            if (expectedGen != null && expectedGen != saveGen.get()) return
+            runCatching {
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(text)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(text)
+                    tmp.delete()
+                }
+            }
+        }
+    }
+
+    private fun save() {
+        val gen = saveGen.incrementAndGet()
+        writeSnapshot(entries.toList(), gen)
     }
 }
 
 /** Finished downloads. */
 object History : StoredList<History.Entry>(
     "history.json", 200,
-    { Entry(it.getString("title"), it.getString("uri"), it.getString("mime"), it.getLong("size"), it.getLong("time")) },
-    { JSONObject().put("title", it.title).put("uri", it.uri).put("mime", it.mime).put("size", it.size).put("time", it.time) },
+    {
+        Entry(
+            it.getString("title"), it.getString("uri"), it.getString("mime"), it.getLong("size"), it.getLong("time"),
+            it.optString("site"), it.optLong("duration", 0L), it.optString("artist"),
+        )
+    },
+    {
+        JSONObject().put("title", it.title).put("uri", it.uri).put("mime", it.mime).put("size", it.size).put("time", it.time).apply {
+            if (it.site.isNotEmpty()) put("site", it.site)
+            if (it.duration != 0L) put("duration", it.duration)
+            if (it.artist.isNotEmpty()) put("artist", it.artist)
+        }
+    },
 ) {
-    data class Entry(val title: String, val uri: String, val mime: String, val size: Long, val time: Long)
+    /** Optional fields default cleanly so older histories stay readable and newer ones do not break older versions. */
+    data class Entry(
+        val title: String, val uri: String, val mime: String, val size: Long, val time: Long,
+        val site: String = "", val duration: Long = 0L, val artist: String = "",
+    )
 
     private var gone by mutableStateOf(emptySet<String>())
+    private val metaMain = Handler(Looper.getMainLooper())
+    private val metaWriter = Executors.newSingleThreadExecutor()
+    private var metaDirty = false
+    private val writeMetaTask = Runnable { flushMeta() }
 
     /** The ones whose file is still in the gallery. */
     val present get() = entries.filter { it.uri !in gone }
@@ -305,9 +346,38 @@ object History : StoredList<History.Entry>(
         gone = known.filter { Uri.parse(it).lastPathSegment?.toLongOrNull() !in ids }.toSet()
     }
 
-    fun add(saved: List<SavedFile>) = put(saved.map { Entry(it.name, it.uri.toString(), it.mime, it.size, System.currentTimeMillis()) })
+    fun add(saved: List<SavedFile>, site: String = "", meta: Map<Uri, Pair<Long, String>> = emptyMap()) = put(
+        saved.map {
+            val (duration, artist) = meta[it.uri] ?: (0L to "")
+            Entry(it.name, it.uri.toString(), it.mime, it.size, System.currentTimeMillis(), site, duration, artist)
+        },
+    )
 
     fun remove(uri: String) = drop { it.uri == uri }
+
+    /** Updates cached media metadata on the main thread and writes once after scrolling settles. */
+    fun updateMeta(uri: String, duration: Long, artist: String) {
+        val index = entries.indexOfFirst { it.uri == uri }
+        if (index < 0) return
+        val current = entries[index]
+        val nextDuration = if (duration != 0L) duration else current.duration
+        val nextArtist = artist.ifEmpty { current.artist }
+        if (current.duration == nextDuration && current.artist == nextArtist) return
+        entries[index] = current.copy(duration = nextDuration, artist = nextArtist)
+        metaDirty = true
+        metaMain.removeCallbacks(writeMetaTask)
+        metaMain.postDelayed(writeMetaTask, 400L)
+    }
+
+    /** Persists pending metadata updates immediately on a background thread. */
+    fun flushMeta() {
+        if (!metaDirty) return
+        metaDirty = false
+        metaMain.removeCallbacks(writeMetaTask)
+        val snapshot = entries.toList()
+        val gen = currentSaveGen()
+        metaWriter.execute { writeSnapshot(snapshot, gen) }
+    }
 }
 
 /** Downloads that failed, one per link: the reason can be read later and they can be tried again. */

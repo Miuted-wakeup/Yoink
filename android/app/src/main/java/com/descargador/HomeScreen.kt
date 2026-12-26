@@ -192,9 +192,14 @@ private fun Recents(modifier: Modifier) {
             last.forEach { entry ->
                 val uri = Uri.parse(entry.uri)
                 Column(Modifier.weight(1f).clickable(role = Role.Button) {
-                    if (!Gallery.show(context, uri, entry.mime, entry.title)) {
-                        context.toast("Ese archivo ya no está en el celular.")
-                        History.remove(entry.uri)
+                    when {
+                        !Gallery.exists(context, uri) -> {
+                            context.toast("Ese archivo ya no está en el celular.")
+                            History.remove(entry.uri)
+                        }
+                        !Gallery.show(context, uri, entry.mime, entry.title) -> {
+                            context.toast("No hay una app para abrirlo.")
+                        }
                     }
                 }) {
                     Cover(entry.uri, entry.title.substringAfterLast('.', "").uppercase(), Modifier.fillMaxWidth().height(96.u)) {
@@ -221,16 +226,28 @@ private fun ago(time: Long) = DateUtils.getRelativeTimeSpanString(
     time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE,
 ).toString()
 
-/** A picture that is loaded aside, once for each [key]; if there is none, [name] over a plain colour. */
+/** A picture that is loaded aside, once for each [key]; if there is none, [empty] or [name] over [placeholderColor]. */
 @Composable
-private fun Cover(key: Any, name: String, modifier: Modifier, load: () -> ImageBitmap?) {
+internal fun Cover(
+    key: Any, name: String, modifier: Modifier,
+    placeholderColor: Color = LocalEdition.current.field,
+    initial: ImageBitmap? = null,
+    empty: (@Composable () -> Unit)? = null,
+    load: suspend () -> ImageBitmap?,
+) {
     val edition = LocalEdition.current
-    val (ready, picture) = produceState<Pair<Boolean, ImageBitmap?>>(false to null, key) {
-        value = true to withContext(Dispatchers.IO) { load() }
+    val (ready, picture) = produceState<Pair<Boolean, ImageBitmap?>>((initial != null) to initial, key) {
+        if (initial != null) {
+            value = true to initial
+        } else {
+            value = true to withContext(Dispatchers.IO) { load() }
+        }
     }.value
-    Box(modifier.background(edition.field), Alignment.Center) {
+    Box(modifier.background(placeholderColor), Alignment.Center) {
         if (picture != null) Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else if (ready) Label(name, size = 17, color = edition.muted, head = true)
+        else if (ready) {
+            if (empty != null) empty() else Label(name, size = 17, color = edition.muted, head = true)
+        }
     }
 }
 

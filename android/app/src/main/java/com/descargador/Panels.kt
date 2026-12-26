@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -14,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,11 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -43,14 +37,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Panel over the main screen with a title and a close button. */
 @Composable
-private fun Drawer(title: String, content: @Composable () -> Unit) {
+internal fun Drawer(title: String, overlay: (@Composable BoxScope.() -> Unit)? = null, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).clickable(remember { MutableInteractionSource() }, null) {
         Overlays.current = Overlay.NONE
     }) {
@@ -69,11 +62,12 @@ private fun Drawer(title: String, content: @Composable () -> Unit) {
             }
             content()
         }
+        overlay?.invoke(this)
     }
 }
 
 @Composable
-private fun bottomSpace() = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 20.u
+internal fun bottomSpace() = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 20.u
 
 // --- Settings ---
 
@@ -196,70 +190,3 @@ private fun restart(context: Context) {
     context.startActivity(Intent.makeRestartActivityTask(ComponentName(context, MainActivity::class.java)))
     Runtime.getRuntime().exit(0)
 }
-
-// --- Downloads ---
-
-@Composable
-fun DownloadsPanel() = Drawer("Mis descargas") {
-    val context = LocalContext.current
-    val edition = LocalEdition.current
-    val active = Downloads.active
-    val failed = Failures.entries
-    val saved = History.present
-    if (active.isEmpty() && failed.isEmpty() && saved.isEmpty()) {
-        Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-            Mascot(Modifier.fillMaxWidth())
-            Label("Todavía no has descargado nada", color = edition.muted)
-            Spacer(Modifier.height(120.u))
-        }
-        return@Drawer
-    }
-    LazyColumn(Modifier.fillMaxSize()) {
-        if (active.isNotEmpty()) heading("En curso")
-        items(active, key = { "job-${it.id}" }) { job ->
-            Column(Modifier.padding(vertical = 8.u)) {
-                Label(job.title, strong = true)
-                Spacer(Modifier.height(6.u))
-                JobProgress(job)
-            }
-        }
-        if (failed.isNotEmpty()) heading("No se pudieron descargar")
-        items(failed, key = { "failed-${it.url}" }) { entry ->
-            Column(Modifier.padding(vertical = 8.u)) {
-                Label(entry.title, strong = true)
-                Label(entry.error, Modifier.padding(top = 4.u), 14.5f, edition.error, lines = 5)
-                Row(Modifier.padding(top = 10.u).height(40.u), Arrangement.spacedBy(10.u)) {
-                    if (entry.url.isNotEmpty()) PlateButton("Reintentar", Modifier.width(118.u).fillMaxHeight(), true, 14.5f) {
-                        Downloads.forget(context, entry.url)
-                        Downloads.add(context, Job(entry.url, entry.preset, audio = entry.audio))
-                    }
-                    if (entry.login) PlateButton("Abrir ajustes", Modifier.width(128.u).fillMaxHeight(), size = 14.5f) {
-                        Overlays.current = Overlay.SETTINGS
-                    }
-                    PlateButton("Quitar", Modifier.width(92.u).fillMaxHeight(), size = 14.5f) { Downloads.forget(context, entry.url) }
-                }
-            }
-        }
-        if (saved.isNotEmpty()) heading("Terminadas")
-        items(saved, key = { it.uri }) { entry ->
-            Row(Modifier.fillMaxWidth().height(62.u), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).clickable {
-                    if (!Gallery.show(context, Uri.parse(entry.uri), entry.mime, entry.title)) {
-                        context.toast("Ese archivo ya no está en el celular.")
-                        History.remove(entry.uri)
-                    }
-                }) {
-                    Label(entry.title)
-                    Label("${formatSize(entry.size)} · ${DateUtils.getRelativeTimeSpanString(entry.time)}", size = 13.5f, color = edition.muted)
-                }
-                Spacer(Modifier.width(10.u))
-                PlateButton("Compartir", Modifier.size(104.u, 40.u), size = 14.5f) {
-                    context.startActivity(Gallery.shareIntent(listOf(Uri.parse(entry.uri)), entry.mime))
-                }
-            }
-        }
-        item { Spacer(Modifier.height(bottomSpace())) }
-    }
-}
-
-private fun LazyListScope.heading(text: String) = item { Section(text, Modifier.padding(top = 8.u)) }
