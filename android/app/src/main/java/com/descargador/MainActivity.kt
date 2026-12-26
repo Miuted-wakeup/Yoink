@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
     private fun readShortcut(intent: Intent) {
         when (intent.action) {
             ACTION_PASTE -> pendingPreset = intent.getStringExtra(PRESET)
-            ACTION_DOWNLOADS -> Overlays.current = Overlay.DOWNLOADS
+            ACTION_DOWNLOADS -> if (Settings.edition == "lain") Console.run(this, "carpeta") else Overlays.current = Overlay.DOWNLOADS
         }
     }
 

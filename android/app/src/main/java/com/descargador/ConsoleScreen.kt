@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -65,7 +66,12 @@ enum class Tone(val colour: Color) {
 
 /** Text of the Lain console and its commands; they drive the same actions as the buttons. */
 object Console {
-    class Line(val parts: List<Pair<String, Tone>>, val action: String = "")
+    class Line(
+        val parts: List<Pair<String, Tone>>,
+        val action: String = "",
+        val tokens: List<ConsoleToken> = emptyList(),
+        val download: ConsoleDownload? = null,
+    )
 
     val KEYS = listOf("pegar", "mp4", "mp3", "gif", "imagen", "carpeta", "ajustes", "cancelar")
     val lines = mutableStateListOf<Line>()
@@ -85,6 +91,16 @@ object Console {
 
     fun print(vararg parts: Pair<String, Tone>, action: String = "") {
         lines.add(Line(parts.toList(), action))
+        while (lines.size > 400) lines.removeAt(0)
+    }
+
+    fun printTokens(vararg tokens: ConsoleToken) {
+        lines.add(Line(emptyList(), tokens = tokens.toList()))
+        while (lines.size > 400) lines.removeAt(0)
+    }
+
+    fun printDownload(number: Int, entry: History.Entry) {
+        lines.add(Line(emptyList(), download = ConsoleDownload(number, entry)))
         while (lines.size > 400) lines.removeAt(0)
     }
 
@@ -126,7 +142,8 @@ object Console {
         input = TextFieldValue()
         if (words.isEmpty() && Finder.analysis == null) return
         print("wired> " to Tone.TITLE, text.trim() to Tone.COMMAND)
-        val name = words.firstOrNull()?.lowercase().orEmpty()
+        val name = DownloadMedia.normalizeText(words.firstOrNull().orEmpty())
+        val rest = words.drop(1).joinToString(" ")
         val links = findLinks(text)
         when {
             words.isEmpty() -> download(context, listOf(Finder.analysis!!.recommended))
@@ -134,11 +151,21 @@ object Console {
             name == "pegar" -> paste(context)
             name == "cancelar" -> cancel()
             name == "ajustes" -> Overlays.current = Overlay.SETTINGS
-            name == "carpeta" || name == "abrir" -> Overlays.current = Overlay.DOWNLOADS
+            name == "carpeta" -> ConsoleDownloads.list(rest)
+            name == "abrir" -> ConsoleDownloads.open(context, rest)
+            name == "compartir" -> ConsoleDownloads.share(context, rest)
+            name == "buscar" -> ConsoleDownloads.search(rest)
+            name == "mas" -> ConsoleDownloads.more()
+            name == "reintentar" -> ConsoleDownloads.retry(context, rest)
+            name == "quitar" -> ConsoleDownloads.remove(context, rest)
             name == "actualizar" -> update(context)
             name == "ver" -> see(context)
             name == "ayuda" -> help()
-            name == "limpiar" || name == "clear" || name == "cls" -> lines.clear()
+            name == "limpiar" || name == "clear" || name == "cls" -> {
+                lines.clear()
+                ConsoleDownloads.clear()
+                DownloadThumbs.releaseAll()
+            }
             name == "tema" -> theme(words.getOrNull(1).orEmpty())
             words.all { it.all(Char::isDigit) } -> pick(context, words.mapNotNull(String::toIntOrNull))
             links.isNotEmpty() -> search(links.first())
@@ -150,8 +177,12 @@ object Console {
     private fun help() {
         for ((usage, meaning) in listOf(
             "pegar" to "opciones del link copiado", "1 3" to "baja las opciones 1 y 3", "mp4 <link>" to "directo en video",
-            "mp3 <link>" to "directo en audio", "gif <link>" to "directo como GIF", "imagen <link>" to "imagen o miniatura", "ver" to "mira el link antes de bajarlo",
-            "carpeta" to "lo que ya bajaste", "ajustes" to "formato, calidad y sesión", "actualizar" to "motor y versión nuevos",
+            "mp3 <link>" to "directo en audio", "gif <link>" to "directo como GIF", "imagen <link>" to "imagen o miniatura",
+            "ver" to "mira el link antes de bajarlo", "carpeta" to "lo que ya bajaste",
+            "abrir <n>" to "abre ese archivo", "compartir <n>" to "comparte ese archivo",
+            "buscar <texto>" to "busca en tus descargas", "mas" to "muestra 10 más",
+            "reintentar" to "reintenta una fallida", "quitar <n>" to "quita de la lista",
+            "ajustes" to "formato, calidad y sesión", "actualizar" to "motor y versión nuevos",
             "tema <nombre>" to EDITIONS.joinToString(" ") { it.key }, "limpiar" to "vacía la pantalla", "cancelar" to "detiene las descargas",
         )) print(usage.padEnd(15) to Tone.COMMAND, meaning to Tone.TEXT)
     }
@@ -251,6 +282,12 @@ fun ConsoleScreen(onSelect: (Edition) -> Unit) {
     val active = Downloads.active
     val rows = Console.lines.size + active.size + (if (Finder.busy) 1 else 0) + 1
     LaunchedEffect(rows) { list.animateScrollToItem(rows) }
+    DisposableEffect(Unit) {
+        onDispose {
+            DownloadThumbs.releaseAll()
+            History.flushMeta()
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(edition.sheet)) {
         Foot()
@@ -264,16 +301,30 @@ fun ConsoleScreen(onSelect: (Edition) -> Unit) {
                 ) {
                     item { Spacer(Modifier.height(14.u)) }
                     itemsIndexed(Console.lines) { _, line ->
-                        BasicText(
-                            buildAnnotatedString {
-                                if (line.parts.all { it.first.isEmpty() }) append(" ")
-                                line.parts.forEach { (text, tone) -> withStyle(SpanStyle(tone.colour)) { append(text) } }
-                            },
-                            Modifier.fillMaxWidth().then(
-                                if (line.action.isEmpty()) Modifier else Modifier.clickable { Console.press(context, line.action) }.padding(vertical = 5.u)
-                            ),
-                            style,
-                        )
+                        when {
+                            line.download != null -> ConsoleDownloadRow(line.download, style) {
+                                Console.run(context, "abrir ${line.download.number}")
+                            }
+                            line.tokens.isNotEmpty() -> Row(Modifier.fillMaxWidth().padding(vertical = 3.u), verticalAlignment = Alignment.CenterVertically) {
+                                line.tokens.forEach { token ->
+                                    BasicText(
+                                        buildAnnotatedString { withStyle(SpanStyle(token.tone.colour)) { append(token.text) } },
+                                        if (token.action.isEmpty()) Modifier else Modifier.clickable { Console.press(context, token.action) }.padding(vertical = 2.u),
+                                        style,
+                                    )
+                                }
+                            }
+                            else -> BasicText(
+                                buildAnnotatedString {
+                                    if (line.parts.all { it.first.isEmpty() }) append(" ")
+                                    line.parts.forEach { (text, tone) -> withStyle(SpanStyle(tone.colour)) { append(text) } }
+                                },
+                                Modifier.fillMaxWidth().then(
+                                    if (line.action.isEmpty()) Modifier else Modifier.clickable { Console.press(context, line.action) }.padding(vertical = 5.u)
+                                ),
+                                style,
+                            )
+                        }
                     }
                     if (Finder.busy) item {
                         Column {
@@ -304,7 +355,9 @@ fun ConsoleScreen(onSelect: (Edition) -> Unit) {
                     }
                 }
                 // The NAVI only shows while there is room next to the greeting.
-                if (Console.lines.size <= 12 && active.isEmpty() && !Finder.busy) Navi(Modifier.align(Alignment.TopEnd))
+                if (Console.lines.size <= 12 && Console.lines.none { it.download != null || it.tokens.isNotEmpty() } && active.isEmpty() && !Finder.busy) {
+                    Navi(Modifier.align(Alignment.TopEnd))
+                }
             }
             Keys()
         }
