@@ -61,6 +61,9 @@ object Settings {
     var autoUpdate by Saved("auto_update", true)
     var looked by Saved("looked", 0) // hour of the last search for updates
     var latest by Saved("latest", "") // last version of the app that the repository had
+    var seenVersion by Saved("seen_version", "") // last version whose changes window was shown
+    var noticedVersion by Saved("noticed_version", "") // newest version whose update notice was dismissed
+    var afterFaces by Saved("after_faces", "") // last random face shown after updating, per edition
     var shareLimit by Saved("limit", 1080) // shorter side of the video; 0 for the best one
     var videoFormat by Saved("video", "mp4")
     var audioQuality by Saved("audio", "0")

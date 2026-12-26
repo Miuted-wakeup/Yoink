@@ -160,7 +160,10 @@ fun SettingsPanel() = Drawer("Ajustes") {
         Spacer(Modifier.height(6.u))
         val news = Updates.news
         if (news.isNotEmpty()) {
-            PlateButton("Novedades de la $news", Modifier.fillMaxWidth().height(46.u), main = true) { Updates.open(context) }
+            PlateButton("Novedades de la $news", Modifier.fillMaxWidth().height(46.u), main = true) {
+                Notice.markNotified(news)
+                Updates.open(context)
+            }
             Spacer(Modifier.height(10.u))
         }
         Row(Modifier.fillMaxWidth().height(46.u), Arrangement.spacedBy(10.u)) {
@@ -182,6 +185,8 @@ fun SettingsPanel() = Drawer("Ajustes") {
                 context.toast("Registro copiado.")
             }
         }
+        Spacer(Modifier.height(10.u))
+        PlateButton("Ver cambios", Modifier.fillMaxWidth().height(46.u)) { Updates.openChanges(context) }
         Spacer(Modifier.height(bottomSpace()))
     }
 }

@@ -20,6 +20,7 @@ from engine import VERSION, number
 FLAG = "--update"
 REPOSITORY = "Miuted-wakeup/Yoink"
 PAGE = f"https://github.com/{REPOSITORY}/releases/latest"
+CHANGES = f"https://github.com/{REPOSITORY}/releases/tag/v{VERSION}"
 EVERY = 24 * 3600  # seconds between looks
 RETRY = 3600  # after one that failed, for example without connection
 

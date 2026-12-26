@@ -36,6 +36,11 @@ object Updates {
         Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$REPOSITORY/releases/latest")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
 
+    /** The release page of the installed version. */
+    fun openChanges(context: Context) = context.startActivity(
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$REPOSITORY/releases/tag/v${BuildConfig.VERSION_NAME}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+
     fun lookSoon(context: Context) {
         val app = context.applicationContext
         main.removeCallbacksAndMessages(null)
@@ -94,7 +99,7 @@ object Updates {
         }
     }
 
-    private fun newer(version: String, than: String): Boolean {
+    internal fun newer(version: String, than: String): Boolean {
         val (one, other) = listOf(version, than).map { it.split('.').mapNotNull(String::toIntOrNull) }
         for (place in 0 until maxOf(one.size, other.size)) {
             val difference = one.getOrElse(place) { 0 } - other.getOrElse(place) { 0 }

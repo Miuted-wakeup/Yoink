@@ -22,6 +22,7 @@ if sys.stderr is None:
 # Nothing here may load the extractors: they belong to the process of `desktop.service`.
 from desktop import art, updates
 from desktop import theme as look
+from desktop.notice import Notice
 from desktop.commands import SHORTCUTS, ConsoleCommands
 from desktop.console import TABS, TITLE_BAR, NaviPane, Terminal
 from desktop.history import History, moment, size
@@ -83,6 +84,10 @@ def _get_config_path(folder: str = "Yoink") -> Path:
 def _default_output_dir() -> str:
     downloads = Path.home() / "Downloads"
     return str(downloads if downloads.exists() else Path.home())
+
+
+def _has_saved_config() -> bool:
+    return _get_config_path().is_file() or _get_config_path("YTDownloader").is_file()
 
 
 def _load_config() -> dict[str, Any]:
@@ -161,6 +166,7 @@ class YoinkApp:
         self.root.geometry(f"{self.WIDTH}x{height}")
         self.root.minsize(1060, 660)
 
+        self._had_config = _has_saved_config()
         self._config = _load_config()
         self._theme = look.THEMES.get(
             str(self._config.get("theme")), look.THEMES[look.DEFAULT_THEME]
@@ -238,6 +244,7 @@ class YoinkApp:
         self._last_session = SESSION_NONE
 
         self._build_ui()
+        self.notice = Notice(self)
         self.stage.open(self.WIDTH, height)
         self._style_title_bar()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -245,6 +252,7 @@ class YoinkApp:
         self.root.bind("<Escape>", self._on_escape)
         self.root.after(300, self._look_for_ffmpeg)
         self.root.after(_UPDATES_MS, self._look_if_due)
+        self.root.after(100, lambda: self.notice.on_start(self._had_config))
 
     def _look_for_ffmpeg(self) -> None:
         self._has_ffmpeg = bool(detect_ffmpeg())
@@ -335,6 +343,7 @@ class YoinkApp:
         )
         self.look_btn = Button(stage, "", self._look_or_open)
         self.record_btn = Button(stage, "Ver registro", lambda: self._show_view("record"))
+        self.changes_btn = Button(stage, "Ver cambios", self.open_changes)
         self.back_btn = Button(stage, "Listo", lambda: self._show_view("main"), "accent", "strong")
 
         self.files = FileList(stage, self._file_rows, self._act_on_file)
@@ -348,7 +357,7 @@ class YoinkApp:
             self.again_btn, self.session_btn, self.format_combo, self.audio_combo,
             self.metadata_check, self.thumbnail_check, self.subtitles_check, self.playlist_check,
             self.session_combo, self.browse_btn, self.when_combo, self.updates_check, self.look_btn,
-            self.record_btn, self.back_btn, self.files,
+            self.record_btn, self.changes_btn, self.back_btn, self.files,
         ]
         self._foot: list[Any] = [
             self.folder_link, self.change_link, self.last_link, self.reveal_link, self.why_link,
@@ -374,6 +383,8 @@ class YoinkApp:
             self._draw_console(scene)
         else:
             self._draw_panel(scene, height)
+        if hasattr(self, "notice"):
+            self.notice.sync()
 
     def _draw_console(self, scene: look.Scene) -> None:
         """A terminal window: small portraits as tabs, the console and the NAVI pane."""
@@ -459,6 +470,8 @@ class YoinkApp:
         for widget in seen - set(used):
             stage.itemconfigure(self._windows[widget], state="hidden")
         self._layout_foot()
+        if hasattr(self, "notice"):
+            self.notice.sync()
 
     def _image(self, picture: Image.Image, x: int, y: int, tag: str = "now") -> None:
         self._now.append(ImageTk.PhotoImage(picture))
@@ -640,6 +653,7 @@ class YoinkApp:
         self.look_btn.configure("disabled" if self._looking else "normal")
         self.look_btn.place((left, 520, left + 172, 550))
         self.record_btn.place((left + 182, 520, left + 290, 550))
+        self.changes_btn.place((left + 300, 520, left + 412, 550))
         self.back_btn.place((right - 120, height - 58, right, height - 20))
         return [self.output_entry]
 
@@ -834,6 +848,8 @@ class YoinkApp:
                 else "Elige qué quieres bajar."
             )
             self._layout_foot()
+        if hasattr(self, "notice"):
+            self.notice.sync()
 
     def set_audio_quality(self, quality: str) -> None:
         self.audio_quality_var.set(AUDIO_QUALITY_LABELS[quality])
@@ -993,6 +1009,7 @@ class YoinkApp:
                 self._engine.close()  # the next one starts with the new extractors
             self._append_log("success", f"Motor actualizado a yt-dlp {engine['version']}.")
         self.news = news
+        self.notice.on_news(news)
         if not automatic:
             error = answer.get("error") or engine.get("error")
             if error:
@@ -1020,7 +1037,12 @@ class YoinkApp:
 
     def open_news(self) -> None:
         """The page of the new version, with what it brings."""
+        self.notice.mark_notified(self.news)
         self._open(updates.PAGE)
+
+    def open_changes(self) -> None:
+        """The release page of the installed version."""
+        self._open(updates.CHANGES)
 
     # --- Analysis ---------------------------------------------------------
 
@@ -1033,6 +1055,7 @@ class YoinkApp:
         self.commands.reset()
         self._analyzed = None
         self._outdated = self._sent = False
+        self.notice.sync()
 
     def _start_analysis(self) -> None:
         if self._analyzing:
@@ -1059,6 +1082,7 @@ class YoinkApp:
             self.progress.set_indeterminate(True)  # the console only has this one
         self._say(self._searching(1, len(urls)), "busy")
         self._layout()
+        self.notice.sync()
 
         def _on_log(level: str, msg: str) -> None:
             self._post(self._append_log, level, msg)
@@ -1466,6 +1490,7 @@ class YoinkApp:
             return
         self._persist_settings()
         self._closed = True
+        self.notice.close()
         self._engine.close()  # it cancels the download in progress and removes its files
         self.root.destroy()
 

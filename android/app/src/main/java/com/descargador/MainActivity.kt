@@ -45,7 +45,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         paintBars(edition(Settings.edition))
         thread { Identity.publishShortcuts(this, (EDITIONS.firstOrNull { Identity.isCurrent(this, it.key) } ?: EDITIONS.first()).key) }
-        if (savedInstanceState == null) readShortcut(intent) else {
+        if (savedInstanceState == null) {
+            Notice.onLaunch(this)
+            readShortcut(intent)
+        } else {
             greeted = true
             savedInstanceState.getString(PANEL)?.let { Overlays.current = Overlay.valueOf(it) }
         }
@@ -58,6 +61,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 EditionTheme(edition) {
+                    if (greeted) Notice.Overlay()
                     for (overlay in listOf(Overlay.SETTINGS, Overlay.DOWNLOADS)) {
                         AnimatedVisibility(
                             Overlays.current == overlay,
@@ -118,7 +122,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) Identity.apply(applicationContext, Settings.edition)
+        if (!isChangingConfigurations) {
+            Notice.onBackground()
+            Identity.apply(applicationContext, Settings.edition)
+        }
     }
 
     private fun select(edition: Edition) {
