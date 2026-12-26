@@ -8,11 +8,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.SizeF
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import androidx.compose.foundation.layout.Box
@@ -31,8 +34,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Widget of the home screen: the character, what is being downloaded and a button for the copied link. */
 open class DownloadWidget : AppWidgetProvider() {
@@ -41,16 +47,17 @@ open class DownloadWidget : AppWidgetProvider() {
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
         val (width, height) = size(context, options)
         Journal.write(context, "widget de $width x $height dp")
-        paint(context, intArrayOf(id))
+        paint(context, intArrayOf(id), mapOf(id to options))
     }
 
     /** The system waits for the picture, so the process is not stopped before it is ready. */
-    private fun paint(context: Context, ids: IntArray) {
+    private fun paint(context: Context, ids: IntArray, passedOptions: Map<Int, Bundle> = emptyMap()) {
         val pending = goAsync()
         later {
             History.check(context)
+            if (Downloads.active.isEmpty()) clearActiveCache()
             Settings.widgetScene = ""
-            ids.forEach { draw(context, it) }
+            ids.forEach { draw(context, it, passedOptions[it]) }
             pending.finish()
         }
         Rest.check()
@@ -59,8 +66,56 @@ open class DownloadWidget : AppWidgetProvider() {
     companion object {
         const val WIDE = 340f
         const val HIGH = 178f
+        private const val PROGRESS_INTERVAL_MS = 2500L
+        private const val LEGACY_PROGRESS_INTERVAL_MS = 1000L
+
+        private data class Breakpoint(val key: SizeF, val w: Float, val h: Float, val maxScale: Float)
+        private val BREAKPOINTS = listOf(
+            Breakpoint(SizeF(100f, 50f), 120f, 67f, 1.5f),   // 2x1 small strip
+            Breakpoint(SizeF(100f, 105f), 120f, 134f, 1.6f), // 2x2 small square
+            Breakpoint(SizeF(100f, 198f), 125f, 225f, 1.4f), // 2x3 / 2x4 tall narrow
+            Breakpoint(SizeF(100f, 300f), 120f, 380f, 1.25f), // 2x5 / 2x6 extreme tall narrow
+            Breakpoint(SizeF(175f, 105f), 225f, 134f, 1.6f), // 3x2 compact wide
+            Breakpoint(SizeF(220f, 50f), 300f, 68f, 1.5f),   // 4x1 / 5x1 wide strip
+            Breakpoint(SizeF(250f, 105f), 320f, 134f, 1.7f), // 4x2 / 5x2 rectangular wide
+            Breakpoint(SizeF(250f, 172f), 341f, 204f, 1.6f), // 4x3 / 5x3 & 4x2 large wide
+            Breakpoint(SizeF(250f, 255f), 341f, 325f, 1.5f), // 4x4 / 5x4 / 5x5 huge square
+        )
+
+        private data class CacheKey(val editionKey: String, val density: Float, val lastUri: String?)
+        private class SlotCache(
+            val plan: WidgetPlan,
+            val maxScale: Float,
+            val scene: Bitmap,
+            val mainRect: RectF,
+            val mainBitmap: Bitmap,
+            val secondRect: RectF?,
+            val secondBitmap: Bitmap?,
+        ) {
+            fun recycle() {
+                scene.recycle()
+                mainBitmap.recycle()
+                secondBitmap?.recycle()
+            }
+        }
+        private class ActiveCache(
+            val key: CacheKey,
+            val frames: WidgetArt.FrameSet,
+            val emblem: Pair<Bitmap, Pair<Float, Float>>?,
+            val slots: Map<SizeF, SlotCache>,
+            var mapRejected: Boolean = false,
+        ) {
+            fun recycle() {
+                frames.recycle()
+                emblem?.first?.recycle()
+                slots.values.forEach { it.recycle() }
+            }
+        }
+
         private val painter = Executors.newSingleThreadExecutor()
         private val drawings = AtomicInteger()
+        private val progressPending = AtomicBoolean()
+        private var activeCache: ActiveCache? = null
 
         /** There are pictures that have not reached the launcher yet. */
         val busy get() = drawings.get() > 0
@@ -75,6 +130,22 @@ open class DownloadWidget : AppWidgetProvider() {
         private val kinds = listOf(DownloadWidget::class.java, SmallWidget::class.java)
 
         @Volatile private var last = 0L
+        @Volatile private var lastPhase: Phase? = null
+        @Volatile private var lastProgressKey = ""
+
+        private fun clearActiveCache() {
+            activeCache?.recycle()
+            activeCache = null
+        }
+
+        private fun widgetLayout(key: String): Int = when (key) {
+            "riyo" -> R.layout.widget_riyo
+            "rebecca" -> R.layout.widget_rebecca
+            "maka" -> R.layout.widget_maka
+            "schooldays" -> R.layout.widget_schooldays
+            "lain" -> R.layout.widget_lain
+            else -> R.layout.widget_rias
+        }
 
         private fun all(context: Context): List<Int> {
             val manager = AppWidgetManager.getInstance(context) ?: return emptyList()
@@ -86,38 +157,210 @@ open class DownloadWidget : AppWidgetProvider() {
             val app = context.applicationContext
             later {
                 History.check(app)
+                if (Downloads.active.isEmpty()) {
+                    clearActiveCache()
+                    lastPhase = null
+                    lastProgressKey = ""
+                    last = 0L
+                }
                 val manager = AppWidgetManager.getInstance(app)
-                val sizes = all(app).associateWith { size(app, manager.getAppWidgetOptions(it)) }
-                val scene = "${Settings.edition} ${BuildConfig.VERSION_NAME} $sizes ${History.present.firstOrNull()?.uri} ${state()}"
+                val ids = all(app)
+                val sizes = ids.associateWith { size(app, manager.getAppWidgetOptions(it)) }
+                val current = state()
+                val scene = "${Settings.edition} ${BuildConfig.VERSION_NAME} $sizes ${History.present.firstOrNull()?.uri} $current"
                 if (sizes.isNotEmpty() && scene != Settings.widgetScene) {
-                    sizes.keys.forEach { draw(app, it) }
+                    drawAll(app, ids, current)
                     Settings.widgetScene = scene
                 }
                 suggest(app)
             }
         }
 
-        /** Changes the text and the bar during a download, at most once per second unless it is [important]. */
+        /**
+         * Updates the text and progress bar during a download.
+         * On Android 12+ sends the full size map with `updateAppWidget()` reusing cached static art (scenes, frames,
+         * emblem, buttons) so only the status bitmaps are redrawn; throttled unless [important] or the phase changed.
+         * On Android 10–11 keeps `partiallyUpdateAppWidget()`.
+         */
         fun progress(context: Context, important: Boolean) {
+            val job = Downloads.jobs.lastOrNull { it.phase.active }
+            val phase = job?.phase
+            val pct = job?.percent?.let { if (it >= 0f) it.toInt() else -1 } ?: -2
+            val phaseChanged = phase != lastPhase
+            val key = "${Settings.edition}|${job?.id ?: 0}|$phase|$pct"
             val now = SystemClock.elapsedRealtime()
-            if (!important && now - last < 1000) return
+            val interval = if (Build.VERSION.SDK_INT >= 31) PROGRESS_INTERVAL_MS else LEGACY_PROGRESS_INTERVAL_MS
+            if (!important && !phaseChanged) {
+                if (key == lastProgressKey || now - last < interval) return
+                if (!progressPending.compareAndSet(false, true)) return
+            } else {
+                progressPending.set(false)
+            }
             last = now
+            lastPhase = phase
+            lastProgressKey = key
             val app = context.applicationContext
             later {
+                progressPending.set(false)
                 runCatching {
-                    for (id in all(app)) {
-                        Settings.widgetScene = ""
-                        val views = RemoteViews(app.packageName, R.layout.widget)
-                        views.status(app, plan(app, id), state())
-                        AppWidgetManager.getInstance(app).partiallyUpdateAppWidget(id, views)
+                    val ids = all(app)
+                    if (ids.isEmpty()) {
+                        clearActiveCache()
+                        return@runCatching
+                    }
+                    val current = state()
+                    val manager = AppWidgetManager.getInstance(app)
+                    val edition = edition(Settings.edition)
+                    Settings.widgetScene = ""
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        val density = app.resources.displayMetrics.density
+                        val file = History.present.firstOrNull()
+                        val cache = obtainActiveCache(app, edition, density, file)
+                        val tempStatuses = mutableListOf<Bitmap>()
+                        val rv = if (!cache.mapRejected) {
+                            buildFromCache(app, edition, cache, current, file, tempStatuses)
+                        } else null
+                        try {
+                            for (id in ids) {
+                                val ok = rv != null && runCatching {
+                                    manager.updateAppWidget(id, rv)
+                                }.onFailure {
+                                    Journal.write(app, it)
+                                }.isSuccess
+                                if (!ok) {
+                                    if (rv != null) cache.mapRejected = true
+                                    runCatching {
+                                        val p = plan(app, id)
+                                        manager.updateAppWidget(id, views(app, p, currentState = current))
+                                    }.onFailure { Journal.write(app, it) }
+                                }
+                            }
+                        } finally {
+                            tempStatuses.forEach { it.recycle() }
+                            if (Downloads.active.isEmpty()) clearActiveCache()
+                        }
+                    } else {
+                        val layoutId = widgetLayout(edition.key)
+                        for (id in ids) {
+                            val views = app.layout(layoutId).apply { status(app, plan(app, id), current) }
+                            manager.partiallyUpdateAppWidget(id, views)
+                        }
                     }
                 }.onFailure { Journal.write(app, it) }
             }
         }
 
-        private fun draw(context: Context, id: Int) {
-            runCatching { AppWidgetManager.getInstance(context).updateAppWidget(id, views(context, plan(context, id))) }
-                .onFailure { Journal.write(context, it) }
+        private fun obtainActiveCache(context: Context, edition: Edition, density: Float, file: History.Entry?): ActiveCache {
+            val key = CacheKey(edition.key, density, file?.uri)
+            activeCache?.takeIf { it.key == key }?.let { return it }
+            clearActiveCache()
+            val frames = WidgetArt.frameSet(context, edition.key)
+            val emblem = if (edition.console) null else WidgetArt.emblem(context, edition.key)
+            val hasLast = file != null
+            val slots = BREAKPOINTS.associate { bp ->
+                val p = WidgetPlan(edition, bp.w, bp.h, density)
+                val scene = WidgetArt.scene(context, p, bp.maxScale)
+                val (main, second) = p.buttons(hasLast)
+                val mainBmp = WidgetArt.buttonBitmap(context, p, main, "Pegar link", true, bp.maxScale)
+                val secondBmp = if (second != null && hasLast) {
+                    WidgetArt.buttonBitmap(context, p, second, "Ver", false, bp.maxScale)
+                } else null
+                bp.key to SlotCache(p, bp.maxScale, scene, main, mainBmp, second, secondBmp)
+            }
+            return ActiveCache(key, frames, emblem, slots).also { activeCache = it }
+        }
+
+        private fun buildFromCache(
+            context: Context, edition: Edition, cache: ActiveCache, current: WidgetState,
+            file: History.Entry?, tempStatuses: MutableList<Bitmap>,
+        ): RemoteViews {
+            val layoutId = widgetLayout(edition.key)
+            val openRoot = open(context, null)
+            val pasteAction = paste(context)
+            val viewLastAction = file?.let {
+                val intent = Gallery.showIntent(context, Uri.parse(it.uri), it.mime, it.title)
+                PendingIntent.getActivity(context, 3, intent, FLAGS)
+            }
+            val map = cache.slots.mapValues { (_, slot) ->
+                bindStatic(
+                    context = context,
+                    layoutId = layoutId,
+                    plan = slot.plan,
+                    sceneBitmap = slot.scene,
+                    border = cache.frames,
+                    deco = cache.emblem,
+                    state = current,
+                    maxScale = slot.maxScale,
+                    mainRect = slot.mainRect,
+                    mainBitmap = slot.mainBitmap,
+                    secondRect = slot.secondRect,
+                    secondBitmap = slot.secondBitmap,
+                    openRoot = openRoot,
+                    pasteAction = pasteAction,
+                    viewLastAction = viewLastAction,
+                    collectStatus = tempStatuses,
+                )
+            }
+            return RemoteViews(map)
+        }
+
+        private fun drawAll(context: Context, ids: List<Int>, current: WidgetState = state()) {
+            val manager = AppWidgetManager.getInstance(context)
+            if (Build.VERSION.SDK_INT >= 31) {
+                val edition = edition(Settings.edition)
+                val density = context.resources.displayMetrics.density
+                val file = History.present.firstOrNull()
+                val rv = runCatching { responsiveViews(context, edition, density, currentState = current, file = file) }
+                    .onFailure { Journal.write(context, it) }.getOrNull()
+                var mapFailed = rv == null
+                for (id in ids) {
+                    val ok = !mapFailed && runCatching {
+                        manager.updateAppWidget(id, rv!!)
+                    }.onFailure {
+                        Journal.write(context, it)
+                        mapFailed = true
+                    }.isSuccess
+                    if (!ok) {
+                        runCatching {
+                            val p = plan(context, id)
+                            manager.updateAppWidget(id, views(context, p, currentState = current))
+                        }.onFailure { Journal.write(context, it) }
+                    }
+                }
+                return
+            }
+            ids.forEach { draw(context, it) }
+        }
+
+        private fun draw(context: Context, id: Int, passedOptions: Bundle? = null) {
+            val manager = AppWidgetManager.getInstance(context)
+            if (Build.VERSION.SDK_INT >= 31) {
+                val ok = runCatching {
+                    val rv = responsiveViews(context, edition(Settings.edition), context.resources.displayMetrics.density)
+                    manager.updateAppWidget(id, rv)
+                }.onFailure {
+                    Journal.write(context, it)
+                }.isSuccess
+                if (ok) return
+            }
+            runCatching {
+                val p = plan(context, id, passedOptions)
+                manager.updateAppWidget(id, views(context, p))
+            }.onFailure { Journal.write(context, it) }
+        }
+
+        private fun responsiveViews(
+            context: Context, edition: Edition, density: Float, sample: Boolean = false,
+            currentState: WidgetState? = null, file: History.Entry? = if (sample) null else History.present.firstOrNull(),
+        ): RemoteViews {
+            val frames = WidgetArt.frameSet(context, edition.key)
+            val emblem = if (edition.console) null else WidgetArt.emblem(context, edition.key)
+            val resolvedState = currentState ?: if (sample) idle(null) else state()
+            val map = BREAKPOINTS.associate { bp ->
+                val p = WidgetPlan(edition, bp.w, bp.h, density)
+                bp.key to views(context, p, sample, bp.maxScale, frames, emblem, resolvedState, file)
+            }
+            return RemoteViews(map)
         }
 
         /** The menu of widgets shows the chosen edition. Android 15 allows it, a few times per hour. */
@@ -137,16 +380,29 @@ open class DownloadWidget : AppWidgetProvider() {
             }.onFailure { Journal.write(context, it) }
         }
 
-        /** Size in dp; a launcher gives the ones of both orientations together. */
+        /** Size in dp; prefers OPTION_APPWIDGET_SIZES on Android 12+ when present. */
         private fun size(context: Context, options: Bundle): Pair<Int, Int> {
             val upright = context.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+            if (Build.VERSION.SDK_INT >= 31) {
+                @Suppress("DEPRECATION")
+                val list = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+                    ?.filter { it.width > 0f && it.height > 0f }
+                if (!list.isNullOrEmpty()) {
+                    val picked = if (upright) {
+                        list.minWithOrNull(compareBy<SizeF> { it.width }.thenByDescending { it.height })
+                    } else {
+                        list.maxWithOrNull(compareBy<SizeF> { it.width }.thenBy { -it.height })
+                    }
+                    if (picked != null) return picked.width.toInt() to picked.height.toInt()
+                }
+            }
             return options.getInt(if (upright) AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) to
                 options.getInt(if (upright) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
         }
 
-        private fun plan(context: Context, id: Int): WidgetPlan {
+        private fun plan(context: Context, id: Int, passedOptions: Bundle? = null): WidgetPlan {
             val manager = AppWidgetManager.getInstance(context)
-            val (width, height) = size(context, manager.getAppWidgetOptions(id))
+            val (width, height) = size(context, passedOptions ?: manager.getAppWidgetOptions(id))
             val usual = if (manager.getAppWidgetInfo(id)?.provider?.className == SmallWidget::class.java.name) HIGH else WIDE
             return WidgetPlan(
                 edition(Settings.edition), if (width > 0) width.toFloat() else usual, if (height > 0) height.toFloat() else HIGH,
@@ -178,21 +434,113 @@ open class DownloadWidget : AppWidgetProvider() {
         }
 
         /** [sample] leaves out the files of this phone. */
-        fun views(context: Context, plan: WidgetPlan, sample: Boolean = false): RemoteViews {
-            val file = if (sample) null else History.present.firstOrNull()
-            val views = context.layout(R.layout.widget)
-            views.setImageViewBitmap(R.id.scene, WidgetArt.scene(context, plan, file != null))
-            views.setOnClickPendingIntent(android.R.id.background, open(context, null))
-            views.removeAllViews(R.id.parts)
-            val figure = context.resources.getIdentifier("figure_${plan.edition.key}", "layout", context.packageName)
-            views.place(context, plan, plan.figure, context.layout(figure))
-            plan.status?.let { views.place(context, plan, it, context.layout(R.layout.widget_status)) }
-            views.status(context, plan, if (sample) idle(null) else state())
+        fun views(
+            context: Context, plan: WidgetPlan, sample: Boolean = false, maxScale: Float = Scenery.ART,
+            frames: WidgetArt.FrameSet? = null,
+            emblem: Pair<Bitmap, Pair<Float, Float>>? = null,
+            currentState: WidgetState? = null,
+            lastFile: History.Entry? = if (sample) null else History.present.firstOrNull(),
+        ): RemoteViews {
+            val file = if (sample) null else lastFile
+            val border = frames ?: WidgetArt.frameSet(context, plan.edition.key)
+            val deco = if (plan.edition.console) null else (emblem ?: WidgetArt.emblem(context, plan.edition.key))
+            val sceneBitmap = WidgetArt.scene(context, plan, maxScale)
             val (main, second) = plan.buttons(file != null)
-            views.touch(context, plan, main, "Pegar link", paste(context))
-            if (second != null && file != null) {
+            val mainBitmap = WidgetArt.buttonBitmap(context, plan, main, "Pegar link", true, maxScale)
+            val secondBitmap = if (second != null && file != null) {
+                WidgetArt.buttonBitmap(context, plan, second, "Ver", false, maxScale)
+            } else null
+            val viewLastAction = if (second != null && file != null) {
                 val intent = Gallery.showIntent(context, Uri.parse(file.uri), file.mime, file.title)
-                views.touch(context, plan, second, "Ver la última descarga", PendingIntent.getActivity(context, 3, intent, FLAGS))
+                PendingIntent.getActivity(context, 3, intent, FLAGS)
+            } else null
+            return bindStatic(
+                context = context,
+                layoutId = widgetLayout(plan.edition.key),
+                plan = plan,
+                sceneBitmap = sceneBitmap,
+                border = border,
+                deco = deco,
+                state = currentState ?: if (sample) idle(null) else state(),
+                maxScale = maxScale,
+                mainRect = main,
+                mainBitmap = mainBitmap,
+                secondRect = second,
+                secondBitmap = secondBitmap,
+                openRoot = open(context, null),
+                pasteAction = paste(context),
+                viewLastAction = viewLastAction,
+                collectStatus = null,
+            )
+        }
+
+        private fun bindStatic(
+            context: Context,
+            layoutId: Int,
+            plan: WidgetPlan,
+            sceneBitmap: Bitmap,
+            border: WidgetArt.FrameSet,
+            deco: Pair<Bitmap, Pair<Float, Float>>?,
+            state: WidgetState,
+            maxScale: Float,
+            mainRect: RectF,
+            mainBitmap: Bitmap,
+            secondRect: RectF?,
+            secondBitmap: Bitmap?,
+            openRoot: PendingIntent,
+            pasteAction: PendingIntent,
+            viewLastAction: PendingIntent?,
+            collectStatus: MutableList<Bitmap>?,
+        ): RemoteViews {
+            val views = context.layout(layoutId)
+            views.setImageViewBitmap(R.id.scene, sceneBitmap)
+            val hTiles = max(1, ((plan.w - 120) / 120).roundToInt()).coerceAtMost(3)
+            val vTiles = max(1, ((plan.h - 120) / 120).roundToInt()).coerceAtMost(2)
+            views.setImageViewBitmap(R.id.f_tl, border.tl)
+            views.setImageViewBitmap(R.id.f_tr, border.tr)
+            views.setImageViewBitmap(R.id.f_bl, border.bl)
+            views.setImageViewBitmap(R.id.f_br, border.br)
+            views.setImageViewBitmap(R.id.f_t, border.top(hTiles))
+            views.setImageViewBitmap(R.id.f_b, border.bottom(hTiles))
+            views.setImageViewBitmap(R.id.f_l, border.left(vTiles))
+            views.setImageViewBitmap(R.id.f_r, border.right(vTiles))
+            views.setOnClickPendingIntent(android.R.id.background, openRoot)
+
+            if (deco != null) {
+                views.setViewVisibility(R.id.emblem_r, View.VISIBLE)
+                views.placeSlot(
+                    plan, WidgetArt.emblemArea(plan, deco.second.first, deco.second.second),
+                    R.id.emblem_r, R.id.emblem_l, R.id.emblem_b, R.id.emblem_t,
+                )
+                views.setImageViewBitmap(R.id.emblem, deco.first)
+            } else {
+                views.setViewVisibility(R.id.emblem_r, View.GONE)
+            }
+
+            views.placeSlot(plan, plan.figure, R.id.fig_r, R.id.fig_l, R.id.fig_b, R.id.fig_t)
+
+            val statusRect = plan.status
+            if (statusRect != null) {
+                views.setViewVisibility(R.id.status_r, View.VISIBLE)
+                views.placeSlot(plan, statusRect, R.id.status_r, R.id.status_l, R.id.status_b, R.id.status_t)
+                views.status(context, plan, state, maxScale, collectStatus)
+            } else {
+                views.setViewVisibility(R.id.status_r, View.GONE)
+            }
+
+            views.placeSlot(plan, mainRect, R.id.main_r, R.id.main_l, R.id.main_b, R.id.main_t)
+            views.setImageViewBitmap(R.id.touch_main, mainBitmap)
+            views.setContentDescription(R.id.touch_main, "Pegar link")
+            views.setOnClickPendingIntent(R.id.touch_main, pasteAction)
+
+            if (secondRect != null && secondBitmap != null && viewLastAction != null) {
+                views.setViewVisibility(R.id.second_r, View.VISIBLE)
+                views.placeSlot(plan, secondRect, R.id.second_r, R.id.second_l, R.id.second_b, R.id.second_t)
+                views.setImageViewBitmap(R.id.touch_second, secondBitmap)
+                views.setContentDescription(R.id.touch_second, "Ver la última descarga")
+                views.setOnClickPendingIntent(R.id.touch_second, viewLastAction)
+            } else {
+                views.setViewVisibility(R.id.second_r, View.GONE)
             }
             return views
         }
@@ -200,36 +548,32 @@ open class DownloadWidget : AppWidgetProvider() {
         private fun Context.layout(id: Int) = RemoteViews(packageName, id)
 
         /** Text and progress; it changes alone during a download. */
-        private fun RemoteViews.status(context: Context, plan: WidgetPlan, state: WidgetState) {
-            val picture = WidgetArt.status(context, plan, state) ?: return
+        private fun RemoteViews.status(
+            context: Context, plan: WidgetPlan, state: WidgetState,
+            maxScale: Float = Scenery.ART, collect: MutableList<Bitmap>? = null,
+        ) {
+            val picture = WidgetArt.status(context, plan, state, maxScale) ?: return
+            collect?.add(picture)
             setImageViewBitmap(R.id.status, picture)
             setContentDescription(R.id.status, "${state.title}. ${state.line}")
             val listed = state.percent != null || state.tone != WidgetState.Tone.QUIET
             setOnClickPendingIntent(R.id.status, open(context, if (listed) MainActivity.ACTION_DOWNLOADS else null))
         }
 
-        /** The area that answers to the finger is bigger than the drawn button. */
-        private fun RemoteViews.touch(context: Context, plan: WidgetPlan, button: RectF, label: String, action: PendingIntent) {
-            val area = context.layout(R.layout.widget_touch)
-            area.setContentDescription(R.id.touch, label)
-            area.setOnClickPendingIntent(R.id.touch, action)
-            place(context, plan, RectF(button.left - 4, button.top - 6, button.right + 4, button.bottom + 14), area)
-        }
-
         /**
-         * Adds [content] at its place. The measures are fractions of the widget and not pixels, because the
-         * size that a launcher reports is not always the real one. A child of weight 1 gets 1 / sum of its parent.
+         * Positions a static slot using fractional LinearLayout weight sums, matching the widget's relative coordinates
+         * without calling removeAllViews/addView so AppWidgetHostView recycles the layout and ViewFlipper in place.
          */
-        private fun RemoteViews.place(context: Context, plan: WidgetPlan, area: RectF, content: RemoteViews) {
+        private fun RemoteViews.placeSlot(
+            plan: WidgetPlan, area: RectF,
+            rightId: Int, leftId: Int, bottomId: Int, topId: Int,
+        ) {
             val right = min(area.right, plan.w)
             val bottom = min(area.bottom, plan.h)
-            val holder = context.layout(R.layout.widget_place)
-            holder.setFloat(R.id.to_right, "setWeightSum", plan.w / right)
-            holder.setFloat(R.id.to_left, "setWeightSum", right / (right - area.left))
-            holder.setFloat(R.id.to_bottom, "setWeightSum", plan.h / bottom)
-            holder.setFloat(R.id.to_top, "setWeightSum", bottom / (bottom - area.top))
-            holder.addView(R.id.content, content)
-            addView(R.id.parts, holder)
+            setFloat(rightId, "setWeightSum", plan.w / right)
+            setFloat(leftId, "setWeightSum", right / (right - area.left))
+            setFloat(bottomId, "setWeightSum", plan.h / bottom)
+            setFloat(topId, "setWeightSum", bottom / (bottom - area.top))
         }
 
         private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

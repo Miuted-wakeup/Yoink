@@ -42,18 +42,19 @@ class WidgetPlan(val edition: Edition, width: Float, height: Float, density: Flo
     val h = height * density / unit
     val small = w < 330
     val strip = h < 160
+    val compact = !small && !strip && h < 220f
 
     /** Height of the panel below the artwork. */
-    val body = when { strip -> h; small -> 118f; else -> 152f }
+    val body = when { strip -> h; small -> min(118f, h * 0.50f); compact -> 120f; else -> 152f }
     private val console = edition.console
-    val scale = when { strip -> ((h - 36) / 118).coerceIn(.4f, .8f); small -> .78f; else -> min(.8f, w / 600) }
+    val scale = when { strip -> ((h - 36) / 118).coerceIn(.4f, .8f); small -> .78f; compact -> min(.68f, w / 640); else -> min(.8f, w / 600) }
 
     /** Middle and floor of the character. */
     val middle = when { strip -> if (small) 64f else 76f; small && console -> w / 2; small -> 78f; else -> w * .21f }
-    val floor = when { strip -> h / 2 + 59 * scale; small -> h - 101; else -> h - 21 }
+    val floor = when { strip -> h / 2 + 59 * scale; small -> h - 101; compact -> h - 16; else -> h - 21 }
 
     val figure: RectF = if (console) {
-        val tall = when { strip -> h - 34; small -> min(130f, h - 124); else -> minOf(166f, h - 40, (w * .4f - 32) / .926f) }.coerceAtLeast(40f)
+        val tall = when { strip -> h - 34; small -> min(130f, h - 124); compact -> min(140f, h - 36); else -> minOf(166f, h - 40, (w * .4f - 32) / .926f) }.coerceAtLeast(40f)
         val wide = tall * .926f
         val top = if (small && !strip) floor - tall else (h - tall) / 2
         RectF(middle - wide / 2, top, middle + wide / 2, top + tall)
@@ -70,7 +71,8 @@ class WidgetPlan(val edition: Edition, width: Float, height: Float, density: Flo
         strip && small -> null
         strip -> RectF(w * .32f, h / 2 - 30, w - 190, h / 2 + 30)
         small -> RectF(24f, h - 97, w - 24, h - 69)
-        console -> RectF(w * .4f, 28f, w - 26, h - 72)
+        console -> RectF(w * .4f, 24f, w - 26, h - if (compact) 62 else 72)
+        compact -> RectF(w * .4f, h - 116, w - 26, h - 60)
         else -> RectF(w * .4f, h - 131, w - 26, h - 71)
     }
 
@@ -79,6 +81,8 @@ class WidgetPlan(val edition: Edition, width: Float, height: Float, density: Flo
         strip && small -> RectF(114f, h / 2 - 23, w - 22, h / 2 + 23) to null
         strip -> RectF(w - 178, h / 2 - 25, w - 26, h / 2 + 25) to null
         small -> RectF(24f, h - 64, w - 24, h - 22) to null
+        compact && last -> RectF(w * .4f, h - 56, w - 96, h - 18) to RectF(w - 88, h - 56, w - 26, h - 18)
+        compact -> RectF(w * .4f, h - 56, w - 26, h - 18) to null
         last -> RectF(w * .4f, h - 64, w - 96, h - 22) to RectF(w - 88, h - 64, w - 26, h - 22)
         else -> RectF(w * .4f, h - 64, w - 26, h - 22) to null
     }
@@ -97,23 +101,72 @@ object WidgetArt {
     )
     private val smooth = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
-    /** Everything that does not move: artwork, panel, frame and buttons. */
-    fun scene(context: Context, plan: WidgetPlan, last: Boolean): Bitmap {
+    /** Reusable 8-piece border bitmaps so corners and edges stay pinned at any aspect ratio. */
+    class FrameSet(
+        val tl: Bitmap, val tr: Bitmap, val bl: Bitmap, val br: Bitmap,
+        private val tops: Array<Bitmap>, private val bottoms: Array<Bitmap>,
+        private val lefts: Array<Bitmap>, private val rights: Array<Bitmap>,
+    ) {
+        fun top(tiles: Int) = tops[(tiles - 1).coerceIn(0, tops.lastIndex)]
+        fun bottom(tiles: Int) = bottoms[(tiles - 1).coerceIn(0, bottoms.lastIndex)]
+        fun left(tiles: Int) = lefts[(tiles - 1).coerceIn(0, lefts.lastIndex)]
+        fun right(tiles: Int) = rights[(tiles - 1).coerceIn(0, rights.lastIndex)]
+
+        fun recycle() {
+            tl.recycle()
+            tr.recycle()
+            bl.recycle()
+            br.recycle()
+            tops.forEach { it.recycle() }
+            bottoms.forEach { it.recycle() }
+            lefts.forEach { it.recycle() }
+            rights.forEach { it.recycle() }
+        }
+    }
+
+    fun frameSet(context: Context, key: String): FrameSet {
+        val art = Pictures.decode(context, "frame_$key.webp")
+        val c = (CORNER * ART).toInt() // 150
+        val t = (TILE * ART).toInt()   // 300
+        val dstC = 78                  // 26dp at 3x
+        fun slice(src: Rect, dstW: Int, dstH: Int): Bitmap {
+            val bmp = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+            Canvas(bmp).drawBitmap(art, src, Rect(0, 0, dstW, dstH), smooth)
+            return bmp
+        }
+        val tl = slice(Rect(0, 0, c, c), dstC, dstC)
+        val tr = slice(Rect(art.width - c, 0, art.width, c), dstC, dstC)
+        val bl = slice(Rect(0, art.height - c, c, art.height), dstC, dstC)
+        val br = slice(Rect(art.width - c, art.height - c, art.width, art.height), dstC, dstC)
+        val tops = Array(3) { i -> val n = i + 1; slice(Rect(c, 0, c + n * t, c), n * 120, dstC) }
+        val bottoms = Array(3) { i -> val n = i + 1; slice(Rect(c, art.height - c, c + n * t, art.height), n * 120, dstC) }
+        val lefts = Array(2) { i -> val n = i + 1; slice(Rect(0, c, c, c + n * t), dstC, n * 120) }
+        val rights = Array(2) { i -> val n = i + 1; slice(Rect(art.width - c, c, art.width, c + n * t), dstC, n * 120) }
+        art.recycle()
+        return FrameSet(tl, tr, bl, br, tops, bottoms, lefts, rights)
+    }
+
+    /** Opaque background scene (artwork + panel, no border frame so cropping never clips the frame). */
+    fun scene(context: Context, plan: WidgetPlan, maxScale: Float = ART): Bitmap {
         val edition = plan.edition
-        val scale = min(plan.unit, ART)
-        val image = Bitmap.createBitmap((plan.w * scale).roundToInt(), (plan.h * scale).roundToInt(), Bitmap.Config.ARGB_8888)
+        val scale = min(plan.unit, maxScale)
+        val image = Bitmap.createBitmap(max(1, (plan.w * scale).roundToInt()), max(1, (plan.h * scale).roundToInt()), Bitmap.Config.RGB_565)
         val canvas = Canvas(image)
-        canvas.save()
         canvas.scale(scale, scale)
-        canvas.clipPath(Path().apply { addRoundRect(RectF(7f, 7f, plan.w - 7, plan.h - 7), 14f, 14f, Path.Direction.CW) })
         canvas.drawColor(edition.sheet.toArgb())
         if (edition.console) terminal(context, canvas, plan) else scenery(context, canvas, plan)
-        canvas.restore()
-        frame(context, canvas, edition.key, image.width, image.height, scale)
+        return image
+    }
+
+    /** Standalone button bitmap so its click target and artwork always move together. */
+    fun buttonBitmap(context: Context, plan: WidgetPlan, area: RectF, label: String, main: Boolean, maxScale: Float = ART): Bitmap {
+        val scale = min(plan.unit, maxScale)
+        val w = max(1, (area.width() * scale).roundToInt())
+        val h = max(1, (area.height() * scale).roundToInt())
+        val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(image)
         canvas.scale(scale, scale)
-        val (paste, open) = plan.buttons(last)
-        button(context, canvas, edition, paste, "Pegar link", true)
-        if (open != null) button(context, canvas, edition, open, "Ver", false)
+        button(context, canvas, plan.edition, RectF(0f, 0f, area.width(), area.height()), label, main)
         return image
     }
 
@@ -125,7 +178,8 @@ object WidgetArt {
             val tall = line + 32
             val zoom = max(if (plan.small) .62f else plan.w / 480, tall / 460)
             val left = ((if (plan.small) .62f else .5f) * plan.w - x * 480 * zoom).coerceIn(plan.w - 480 * zoom, 0f)
-            val top = (8 + (line - 8) * .56f - y * 460 * zoom).coerceIn(tall - 460 * zoom, 0f)
+            val topClear = 16f
+            val top = (topClear + (line - topClear) * .52f - y * 460 * zoom).coerceIn(tall - 460 * zoom, 0f)
             piece(context, canvas, "hero_$key.webp", RectF(0f, 0f, plan.w, tall), left, top, zoom)
         }
         val zoom = if (plan.small) .75f else plan.w / 480
@@ -152,15 +206,37 @@ object WidgetArt {
                 canvas.restore()
             }
         }
-        val emblem = Pictures.decode(context, "backdrop_$key.webp")
+    }
+
+    /** Standalone emblem bitmap and its size in widget units; null for the console edition. */
+    fun emblem(context: Context, key: String): Pair<Bitmap, Pair<Float, Float>>? {
+        if (key == "lain") return null
+        val raw = Pictures.decode(context, "backdrop_$key.webp")
+        val unitsW = raw.width / ART
+        val unitsH = raw.height / ART
+        val maxSide = 260f
+        val largest = max(raw.width, raw.height).toFloat()
+        val scaled = if (largest > maxSide) {
+            val f = maxSide / largest
+            Bitmap.createScaledBitmap(raw, max(1, (raw.width * f).roundToInt()), max(1, (raw.height * f).roundToInt()), true).also {
+                if (it !== raw) raw.recycle()
+            }
+        } else raw
+        return scaled to (unitsW to unitsH)
+    }
+
+    /** Placement rect for the backdrop emblem locked to the same coordinates as the character figure. */
+    fun emblemArea(plan: WidgetPlan, unitsW: Float, unitsH: Float): RectF {
         val size = plan.scale * if (plan.small) .8f else .88f
-        val wide = emblem.width / ART * size
-        val tall = emblem.height / ART * size
-        val x = plan.middle - if (key == "maka") 32 * plan.scale else 0f
-        canvas.save()
-        canvas.clipRect(15f, 15f, plan.w - 15, plan.h - 15)
-        canvas.drawBitmap(emblem, null, RectF(x - wide / 2, plan.floor - tall, x + wide / 2, plan.floor), smooth)
-        canvas.restore()
+        val wide = unitsW * size
+        val tall = unitsH * size
+        val x = plan.middle - if (plan.edition.key == "maka") 32 * plan.scale else 0f
+        return RectF(
+            max(12f, x - wide / 2),
+            max(12f, plan.floor - tall),
+            min(plan.w - 12f, x + wide / 2),
+            min(plan.h - 12f, plan.floor),
+        )
     }
 
     /** Dark screen with the monitors of the series behind the text. */
@@ -191,38 +267,6 @@ object WidgetArt {
             canvas.drawBitmap(decoder.decodeRegion(source, null), null, target, smooth)
         }
         decoder.recycle()
-    }
-
-    /** Textured border: the corners as they are and the sides with as many tiles as they need. */
-    private fun frame(context: Context, canvas: Canvas, key: String, width: Int, height: Int, scale: Float) {
-        val art = Pictures.decode(context, "frame_$key.webp")
-        val corner = (CORNER * ART).toInt()
-        val tile = (TILE * ART).toInt()
-
-        /** Stretches of one direction, as pairs of what is read and where it is drawn. */
-        fun stretches(length: Int, whole: Int): List<Pair<IntRange, IntRange>> {
-            // A low widget only takes the outer part of the corners.
-            val side = min((CORNER * scale).roundToInt(), length / 2)
-            val cut = min((side / scale * ART).roundToInt(), corner)
-            val room = length - 2 * side
-            val count = if (room < 2) 0 else max(1, (room / (TILE * scale)).roundToInt())
-            val kinds = (whole - 2 * corner) / tile
-            val tiles = List(count) {
-                val from = corner + it % kinds * tile
-                (from..from + tile) to (side + room * it / count..side + room * (it + 1) / count)
-            }
-            return listOf((0..cut) to (0..side)) + tiles + listOf((whole - cut..whole) to (length - side..length))
-        }
-
-        val across = stretches(width, art.width)
-        val down = stretches(height, art.height)
-        down.forEachIndexed { row, (sy, ty) ->
-            across.forEachIndexed { column, (sx, tx) ->
-                if (row == 0 || row == down.lastIndex || column == 0 || column == across.lastIndex) canvas.drawBitmap(
-                    art, Rect(sx.first, sy.first, sx.last, sy.last), Rect(tx.first, ty.first, tx.last, ty.last), smooth,
-                )
-            }
-        }
     }
 
     private fun button(context: Context, canvas: Canvas, edition: Edition, area: RectF, label: String, main: Boolean) {
@@ -257,12 +301,13 @@ object WidgetArt {
     }
 
     /** Text and progress, the only part that changes during a download. */
-    fun status(context: Context, plan: WidgetPlan, state: WidgetState): Bitmap? {
+    fun status(context: Context, plan: WidgetPlan, state: WidgetState, maxScale: Float = ART): Bitmap? {
         val area = plan.status ?: return null
         val edition = plan.edition
-        val image = Bitmap.createBitmap((area.width() * plan.unit).roundToInt(), (area.height() * plan.unit).roundToInt(), Bitmap.Config.ARGB_8888)
+        val scale = min(plan.unit, maxScale)
+        val image = Bitmap.createBitmap(max(1, (area.width() * scale).roundToInt()), max(1, (area.height() * scale).roundToInt()), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(image)
-        canvas.scale(plan.unit, plan.unit)
+        canvas.scale(scale, scale)
         val width = area.width()
         val tone = when (state.tone) {
             WidgetState.Tone.SUCCESS -> edition.success
